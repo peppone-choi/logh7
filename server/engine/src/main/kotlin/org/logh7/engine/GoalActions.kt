@@ -62,7 +62,7 @@ object GoalActions {
         val goals=s.social.goals;val now=session.gameMillis/1000
         val next=if(i.command==NATIONAL)goals.copy(national=goals.national+(own.value to NationalGoal(i.target,i.characterId,now)))
             else goals.copy(focus=goals.focus+(i.target to i.value))
-        return SocialResult(p.paidWith(paid.balance),s.copy(social=s.social.copy(goals=next)),changed=true,outcome=1,found=i.target)
+        return SocialResult(p.paidWith(paid),s.copy(social=s.social.copy(goals=next)),changed=true,outcome=1,found=i.target)
     }
 
     /** Apply the focus after production, using gross supplies before construction and recruitment. */

@@ -481,8 +481,7 @@ internal class Navigation(private val galaxy: Galaxy, private val store: Navigat
             // Original constmsg.dat #126: 240 MCP, no wait, no execution duration.
             val payment = CpPayment.charge(CpBalance(before.pcp.toLong(), before.mcp.toLong()), 240, CpPool.MCP)
             if (payment !is PaymentResult.Paid) return reject(NavigationRejection.CP)
-            val charged = before.paidWith(payment.balance)
-            val after = if (payment.substituted) charged.copy(pcpUsed = before.pcpUsed) else charged
+            val after = before.paidWith(payment)
             if (persist) commit(request.account, after, session.generation)
             return NavigationResult(after, before, completedFuel = completedFuel, completedDock = completedDock,
                 completedWarp = completedWarp, warpCancellation = warpCancellation)
@@ -507,7 +506,7 @@ internal class Navigation(private val galaxy: Galaxy, private val store: Navigat
                 NavigationRejection.CLOCK else NavigationRejection.CP)
             val job = (submitted as SubmissionResult.Accepted).job
             if (job.completesAtGameMillis / 1000 > 0xffffffffL) return reject(NavigationRejection.CLOCK)
-            val after = before.copy(fuelReadyAt = job.completesAtGameMillis / 1000, strategy = pipeline.checkpoint()).paidWith(pipeline.balance)
+            val after = before.copy(fuelReadyAt = job.completesAtGameMillis / 1000, strategy = pipeline.checkpoint()).paidWith(job.payment)
             if (persist) commit(request.account, after, session.generation)
             return NavigationResult(after, before, completedFuel = completedFuel, completedDock = completedDock, completedWarp = completedWarp, warpCancellation = warpCancellation)
         }
@@ -544,14 +543,14 @@ internal class Navigation(private val galaxy: Galaxy, private val store: Navigat
                 NavigationRejection.CLOCK else NavigationRejection.CP)
             val job = (submitted as SubmissionResult.Accepted).job
             if (job.completesAtGameMillis / 1000 > 0xffffffffL) return reject(NavigationRejection.CLOCK)
-            val after = before.copy(warpTarget = destination, strategy = pipeline.checkpoint()).paidWith(pipeline.balance)
+            val after = before.copy(warpTarget = destination, strategy = pipeline.checkpoint()).paidWith(job.payment)
             if (persist) commit(request.account, after, session.generation)
             return NavigationResult(after, before, completedFuel = completedFuel, completedDock = completedDock,
                 completedWarp = completedWarp, warpCancellation = warpCancellation)
         }
         val payment = CpPayment.charge(CpBalance(before.pcp.toLong(), before.mcp.toLong()), cost, CpPool.MCP)
         if (payment !is PaymentResult.Paid) return reject(NavigationRejection.CP)
-        val after = executeWarp(before.paidWith(payment.balance), destination, enterable)
+        val after = executeWarp(before.paidWith(payment), destination, enterable)
         if (persist) commit(request.account, after, session.generation)
         return NavigationResult(after, before, completedFuel = completedFuel, completedDock = completedDock,
             completedWarp = completedWarp, warpCancellation = warpCancellation)
@@ -730,7 +729,7 @@ internal class Navigation(private val galaxy: Galaxy, private val store: Navigat
                         NavigationRejection.CLOCK else NavigationRejection.CP)
                     val job = (submitted as SubmissionResult.Accepted).job
                     if (job.completesAtGameMillis / 1000 > 0xffffffffL) return reject(NavigationRejection.CLOCK)
-                    return NavigationResult(before.copy(dockTarget = move.baseId, strategy = pipeline.checkpoint()).paidWith(pipeline.balance), before)
+                    return NavigationResult(before.copy(dockTarget = move.baseId, strategy = pipeline.checkpoint()).paidWith(job.payment), before)
                 }
                 after = before.copy(baseId = move.baseId, mode = move.mode, spotId = 0, spotOwner = 0)
                 cost = 0 // Departure retains its existing explicit local policy.
@@ -799,7 +798,7 @@ internal class Navigation(private val galaxy: Galaxy, private val store: Navigat
         val payment = CpPayment.charge(CpBalance(before.pcp.toLong(), before.mcp.toLong()), cost, pool)
         if (payment !is PaymentResult.Paid) return reject(NavigationRejection.CP)
         return NavigationResult(after.copy(posture = if(before.baseId!=0 && after.baseId==0)null else after.posture,
-            moves = Math.addExact(before.moves, 1)).paidWith(payment.balance), before)
+            moves = Math.addExact(before.moves, 1)).paidWith(payment), before)
     }
     private fun commit(account: String, player: Navigator, generation: Long) {
         val next = snapshot(generation) + (account to player)

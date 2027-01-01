@@ -120,7 +120,7 @@ object JusticeActions {
             rights=j.rights.filterValues {it.holder!=id && it.target!=id},watches=j.watches.filterValues {it.watcher!=id && it.target!=id},
             infiltrations=j.infiltrations-id,disguises=j.disguises-id,
             detentions=j.detentions+(id to Detention(id,destination,now,now+Justice.DETENTION_DAYS*Justice.DAY,base=capital.id)))))
-        val moved=p.paidWith(paid.balance).copy(country=destination,
+        val moved=p.paidWith(paid).copy(country=destination,
             shipStyle=style,grid=capital.grid,
             baseId=capital.id,mode=4,spotId=cell,spotOwner=0,hull=null,strategy=null,dockTarget=null,fuelReadyAt=null,warpTarget=null,returnBase=0)
         return SocialResult(moved,next,changed=true,defected=destination)
@@ -158,7 +158,7 @@ object JusticeActions {
         fun pay(next:PlanetStocks,player:Navigator=p,players:Map<String,Navigator> = emptyMap()):SocialResult {
             val paid=CpPayment.charge(CpBalance(player.pcp.toLong(),player.mcp.toLong()),cost,CpPool.MCP)
             if(paid !is PaymentResult.Paid)return reject(SocialRejection.CP)
-            return SocialResult(player.paidWith(paid.balance),next,changed=true,navigators=players)
+            return SocialResult(player.paidWith(paid),next,changed=true,navigators=players)
         }
         when(i.command) {
             Justice.PERMIT -> {

@@ -82,7 +82,7 @@ object CompletenessSupply {
         if (r.expected != null && r.expected != quote.cost) return reject(LogisticsRejection.QUOTE_CHANGED)
         val paid = quote.payment ?: return CompletenessSupplyResult(player, stocks, source = from.id)
         val amount = quote.amount
-        val after = player.paidWith(paid.balance)
+        val after = player.paidWith(paid)
         val next = stocks.copy(outfits = stocks.outfits + mapOf(
             from.id to OutfitSupplies.withBulkSupplies(from, from.supplies - amount),
             to.id to OutfitSupplies.withBulkSupplies(to, Math.addExact(to.supplies, amount))))

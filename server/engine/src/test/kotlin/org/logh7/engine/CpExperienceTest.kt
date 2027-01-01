@@ -2,6 +2,9 @@ package org.logh7.engine
 
 import org.junit.jupiter.api.Test
 import org.logh7.engine.strategy.CpBalance
+import org.logh7.engine.strategy.CpPayment
+import org.logh7.engine.strategy.CpPool
+import org.logh7.engine.strategy.PaymentResult
 import kotlin.test.*
 
 /** CP 사용 누계의 결제 기록과 10 CP당 경험치 1 정산. 작성: Peppone Choi. */
@@ -14,8 +17,11 @@ class CpExperienceTest {
 
     @Test fun paymentsRecordOnlyTheAmountActuallySpentFromEachPool() {
         val mcp=player.paidWith(CpBalance(1000,840));assertEquals(840,mcp.mcp);assertEquals(160,mcp.mcpUsed);assertEquals(0,mcp.pcpUsed)
-        // A PCP substitute for an MCP command counts toward PCP.
-        val substitute=mcp.paidWith(CpBalance(680,840));assertEquals(320,substitute.pcpUsed);assertEquals(160,substitute.mcpUsed)
+        // W p.15: CP spent as a substitute is charged twice over but never accumulates.
+        fun charge(p:Navigator)=CpPayment.charge(CpBalance(p.pcp.toLong(),p.mcp.toLong()),160,CpPool.MCP) as PaymentResult.Paid
+        assertEquals(player.copy(mcp=840,mcpUsed=160),player.paidWith(charge(player)))
+        val short=player.copy(mcp=159,pcpUsed=3,mcpUsed=4)
+        assertEquals(short.copy(pcp=680),short.paidWith(charge(short)))
         assertEquals(CpExperience.USED_LIMIT,player.copy(mcpUsed=CpExperience.USED_LIMIT).paidWith(CpBalance(1000,0)).mcpUsed)
     }
     @Test fun tenCpGiveOnePointToTheLowestExperienceAbilityOfThePaidPool() {

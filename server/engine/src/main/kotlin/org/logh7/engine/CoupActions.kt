@@ -120,7 +120,7 @@ object CoupActions {
         val paid=CpPayment.charge(CpBalance(p.pcp.toLong(),p.mcp.toLong()),costs.getValue(i.command),
             if(i.command==INSPECTION)CpPool.MCP else CpPool.PCP)
         if(paid !is PaymentResult.Paid)return reject(SocialRejection.CP)
-        val payer=p.paidWith(paid.balance)
+        val payer=p.paidWith(paid)
         when(i.command) {
             INTENT -> return SocialResult(payer,coup(s,c.copy(plots=c.plots+(i.characterId to Plot(i.characterId,own,now)))),
                 changed=true,outcome=1)

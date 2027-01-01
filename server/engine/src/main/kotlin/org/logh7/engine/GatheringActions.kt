@@ -158,7 +158,7 @@ object GatheringActions {
                         gathering=view.copy(ticket=s.social.nextId+1,invite=null))
                     val outcome=outcome(i.command,hostId,guestId,p,s,live,friendship,now) ?: return reject(SocialRejection.CP,view)
                     val (paid,result)=outcome;val (next,done)=result ?: return reject(SocialRejection.MAXIMUM,view)
-                    return SocialResult(p.paidWith(paid.balance),next,changed=true,gathering=done.copy(hostWait=SocialActions.DAY))
+                    return SocialResult(p.paidWith(paid),next,changed=true,gathering=done.copy(hostWait=SocialActions.DAY))
                 }
                 val opened=GatheringInvite(hostId,guestId,i.command,p.baseId,p.spotId,now+INVITE_SECONDS)
                 val next=s.copy(social=s.social.copy(nextId=s.social.nextId+1,gatherings=g.copy(invites=live+(hostId to opened))))
@@ -179,7 +179,7 @@ object GatheringActions {
         if(outcome.second==null)return reject(SocialRejection.MAXIMUM,view)
         val (paid,result)=outcome;val (next,done)=checkNotNull(result)
         // The CD has no server-initiated room move, so the guest stays where it is (deviation from the design's §2.2-3).
-        return SocialResult(p,next,changed=true,navigators=mapOf(hostEntry.key to host.paidWith(paid.balance)),
+        return SocialResult(p,next,changed=true,navigators=mapOf(hostEntry.key to host.paidWith(paid)),
             // The view belongs to the guest: its own hosting wait, not the host's new limit.
             gathering=done.copy(hostWait=((g.hostNextAt[guestId] ?: 0)-now).coerceAtLeast(0)))
     }

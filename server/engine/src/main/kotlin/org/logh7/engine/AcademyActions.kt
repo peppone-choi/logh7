@@ -128,7 +128,7 @@ object AcademyActions {
                 else->SocialActions.DAY
             },
             if(i.command==WARGAME)WARGAMES_PER_DAY-used-1 else 0,gains.sumOf {it.second},paid.spent.toInt(),quote)
-        return SocialResult(p.paidWith(paid.balance),next,changed=true,academy=after)
+        return SocialResult(p.paidWith(paid),next,changed=true,academy=after)
     }
     internal fun endDepartedLecture(stocks: PlanetStocks, before: Navigator?, after: Navigator): PlanetStocks {
         val academy = stocks.social.academy

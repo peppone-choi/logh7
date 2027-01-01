@@ -1,13 +1,14 @@
 package org.logh7.engine
 
 import org.logh7.engine.strategy.CpBalance
+import org.logh7.engine.strategy.PaymentResult
 
 /**
  * W p.15: CP spent on strategic commands accumulates, and each fixed amount adds one experience
  * point to an ability of the paying pool (PCP: leadership/politics/administration/intelligence,
- * MCP: command/mobility/attack/defense). 100 experience = +1 ability. The amount (10 CP), the
- * pool actually charged (a PCP substitute counts as PCP), the lowest-experience choice and the
- * 100 cap are the design approved 2026-10-30 (docs/server/design-cp-experience.md, evidence:guess).
+ * MCP: command/mobility/attack/defense), but CP spent as a substitute for the other pool does not
+ * accumulate (evidence:manual). 100 experience = +1 ability. The amount (10 CP), the
+ * lowest-experience choice and the 100 cap are the design approved 2026-10-30 (docs/server/design-cp-experience.md, evidence:guess).
  * Author: Peppone Choi.
  */
 object CpExperience {
@@ -46,7 +47,12 @@ object CpExperience {
     }
 }
 
-/** Applies a strategic CP payment and records the amount actually spent from each pool. */
+/** Applies a charged command; a substitute payment (W p.15) costs CP without adding to the experience total. */
+fun Navigator.paidWith(paid: PaymentResult.Paid): Navigator = paidWith(paid.balance).let {
+    if (paid.substituted) it.copy(pcpUsed = pcpUsed, mcpUsed = mcpUsed) else it
+}
+
+/** Applies a payment from the command's own pool and records the amount actually spent from each pool. */
 fun Navigator.paidWith(balance: CpBalance): Navigator {
     val nextPcp = Math.toIntExact(balance.pcp); val nextMcp = Math.toIntExact(balance.mcp)
     return copy(pcp = nextPcp, mcp = nextMcp,

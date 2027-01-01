@@ -1133,7 +1133,7 @@ class WorldEngine(scope: CoroutineScope, private val rules: SessionRules = Sessi
                             org.logh7.engine.strategy.CpBalance(before.pcp.toLong(), before.mcp.toLong()),
                             StockAssignment.COST.toLong(), org.logh7.engine.strategy.CpPool.MCP)
                         if (payment !is org.logh7.engine.strategy.PaymentResult.Paid) return@assignment reject(LogisticsRejection.CP)
-                        val after = before.paidWith(payment.balance)
+                        val after = before.paidWith(payment)
                         val prepared = production.prepareReplacement(inventory, next)
                         worldStateCommitter.saveWorld(checkNotNull(navigation).snapshot(session.generation) + (request.account to after), prepared)
                         navigation.publishCommitted(request.account, before, after)
@@ -1294,7 +1294,7 @@ class WorldEngine(scope: CoroutineScope, private val rules: SessionRules = Sessi
                             org.logh7.engine.strategy.CpBalance(before.pcp.toLong(), before.mcp.toLong()),
                             Reorganization.COST.toLong(), org.logh7.engine.strategy.CpPool.MCP)
                         if (payment !is org.logh7.engine.strategy.PaymentResult.Paid) return@native reject(LogisticsRejection.CP)
-                        val after = before.paidWith(payment.balance)
+                        val after = before.paidWith(payment)
                         val prepared = production.prepareReplacement(inventory, next)
                         worldStateCommitter.saveWorld(checkNotNull(navigation).snapshot(session.generation) + (request.account to after), prepared)
                         navigation.publishCommitted(request.account, before, after)

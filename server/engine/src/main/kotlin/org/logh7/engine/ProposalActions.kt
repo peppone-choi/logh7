@@ -305,7 +305,7 @@ object ProposalActions {
             if(executed.rejection!=null)continue
             settled=executed.stocks
             players.putAll(executed.navigators)
-            players[key]=recipient.paidWith(paid.balance)
+            players[key]=recipient.paidWith(paid)
         }
         return settled
     }
@@ -360,7 +360,7 @@ object ProposalActions {
             val executed=execute(g,mail,next,rank(s,i.characterId,i.country,i.rank,countries),accounts,countries,now,assignmentBlocked) {i.identities}
                 ?: return reject(SocialRejection.CARD)
             executed.rejection?.let { return reject(it) }
-            return SocialResult(p.paidWith(paid.balance),executed.stocks,changed=true,navigators=executed.navigators,proposalId=mail.id)
+            return SocialResult(p.paidWith(paid),executed.stocks,changed=true,navigators=executed.navigators,proposalId=mail.id)
         }
         if(i.command!=OPEN)return reject(SocialRejection.COMMAND)
         val cost=costs[i.value] ?: return reject(SocialRejection.COMMAND)
@@ -419,6 +419,6 @@ object ProposalActions {
         if(refused!=null)return reject(if(refused==ProposalRejection.BLOCKED)SocialRejection.COOLDOWN else SocialRejection.MAXIMUM)
         val next=s.copy(social=s.social.copy(nextId=s.social.nextId+1,proposals=opened),
             strategic=s.strategic.copy(people=people+(i.characterId to sender.copy(influence=sender.influence-1))))
-        return SocialResult(p.paidWith(paid.balance),next,changed=true,proposalId=s.social.nextId)
+        return SocialResult(p.paidWith(paid),next,changed=true,proposalId=s.social.nextId)
     }
 }

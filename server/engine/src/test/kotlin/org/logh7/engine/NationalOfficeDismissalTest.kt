@@ -110,7 +110,7 @@ class NationalOfficeDismissalTest {
         val role=NationalOffice.ALLIANCE_FLEET_COMMANDER
         val q=request(role);val s=stock(role);val p=player(role).copy(mcp=159,pcp=320)
         val paid=act(q,s,p)
-        assertNull(paid.rejection);assertEquals(p.copy(pcp=0,pcpUsed=320),paid.player)
+        assertNull(paid.rejection);assertEquals(p.copy(pcp=0),paid.player)
         assertEquals(s.copy(nationalOffices=s.nationalOffices-role),paid.stocks)
         for((nav,reason) in listOf(p.copy(pcp=319) to DismissalRejection.CP,
             p.copy(cpPaused=true) to DismissalRejection.BUSY)) {

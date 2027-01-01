@@ -206,6 +206,6 @@ internal object PersonnelActions {
         if(!chargeCost)return StrategyActionResult(p,next,changed=true,navigators=promoted)
         val paid=CpPayment.charge(CpBalance(p.pcp.toLong(),p.mcp.toLong()),cost,CpPool.MCP)
         if(paid !is PaymentResult.Paid)return reject(StrategyActionRejection.CP)
-        return StrategyActionResult(p.paidWith(paid.balance),next,changed=true,navigators=promoted)
+        return StrategyActionResult(p.paidWith(paid),next,changed=true,navigators=promoted)
     }
 }
