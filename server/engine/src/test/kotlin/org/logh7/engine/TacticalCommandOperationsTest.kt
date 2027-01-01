@@ -47,14 +47,23 @@ class TacticalCommandOperationsTest {
 
     @Test fun aLongSessionWithMoreThanAThousandRecordedUnitsStillSettles() {
         val s=state()
-        val units=(2001..3000).associateWith {50}
-        s.stocks=s.stocks.copy(tacticalCommands=TacticalCommandState(morale=units+(1 to 50),authority=units.mapValues {10001}))
+        // Personal flagships keep their rows; ships that no longer exist (2001..3000) lose theirs.
+        val units=(1012001..1013000).associateWith {50}
+        val gone=(2001..3000).associateWith {10001}
+        s.stocks=s.stocks.copy(tacticalCommands=TacticalCommandState(morale=units+gone.mapValues {50}+(1 to 50),
+            authority=gone+(2 to 10000),entryAuthority=gone+(2 to 10000),formationLeaders=gone+mapOf(2 to 1,1 to 2001),
+            formations=mapOf(10001 to 6),merits=mapOf(10001 to 40L),ranks=mapOf(10001 to 20)),
+            discipline=mapOf(1 to OutfitDiscipline(80,now),3 to OutfitDiscipline(80,now)),airTraining=mapOf(2 to 1,3 to 2))
         val r=run(s)
         assertNotNull(accept(r,TacticalCommand(0x409,listOf(1010000))).player)
         settle(r,now+5)
         assertTrue(s.stocks.tacticalCommands.orders.isEmpty())
         assertEquals(units+mapOf(1 to 70,2 to 100,1010000 to 100),s.stocks.tacticalCommands.morale)
-        assertEquals(1000,s.stocks.tacticalCommands.authority.size)
+        val kept=s.stocks.tacticalCommands
+        assertEquals(mapOf(2 to 10000),kept.authority);assertTrue(kept.entryAuthority.keys.none {it in gone})
+        assertEquals(mapOf(2 to 1),kept.formationLeaders);assertEquals(mapOf(10001 to 6),kept.formations)
+        assertEquals(40L,kept.merits[10001]);assertEquals(20,kept.ranks[10001])
+        assertEquals(setOf(1),s.stocks.discipline.keys);assertEquals(setOf(2),s.stocks.airTraining.keys)
         // A hit on a unit without a record adds another row inside the same settlement path.
         val players=s.players.toMutableMap()
         val victim=TacticalCombat.target(99,2488,TacticalAuthority.camp(players.getValue("pilot"),s.stocks),s.stocks,galaxy,players)
@@ -64,6 +73,27 @@ class TacticalCommandOperationsTest {
         assertEquals(1004,hit.first.tacticalCommands.morale.size)
     }
 
+    @Test fun everyCommitDropsOnlyTheRowsOfUnitsAndOutfitsThatNoLongerExist() {
+        val r=run();val before=r.production.snapshot(1)!!
+        val pirates=PirateState(mapOf(1 to PirateFleet(1,2487,now,listOf(PirateUnit(900001,300)))),nextId=2)
+        // Ship 99 is sunk but stays in its outfit for replenishment.
+        val sunk=before.outfits.getValue(2).let {o->o.copy(activeShips=ActiveShipUnits(o.activeShips!!.values.map {it.copy(boats=0)}))}
+        val rows=mapOf(1 to 10,99 to 20,5000 to 30,900001 to 40,900002 to 50,1010000 to 60)
+        val next=before.copy(outfits=before.outfits+(2 to sunk),social=before.social.copy(pirates=pirates),
+            discipline=mapOf(2 to OutfitDiscipline(80,now),7 to OutfitDiscipline(80,now)),airTraining=mapOf(1 to 3,7 to 1),
+            tacticalCommands=TacticalCommandState(morale=rows,authority=mapOf(1 to 10000,5000 to 10000),
+                entryAuthority=mapOf(99 to 10001,5000 to 10001),formationLeaders=mapOf(1 to 1010000,2 to 5000,5000 to 1),
+                formations=mapOf(5000 to 3),merits=mapOf(5000 to 7L),ranks=mapOf(5000 to 8)))
+        val kept=r.production.prepareReplacement(before,next)
+        assertEquals(rows-5000-900002,kept.tacticalCommands.morale)
+        assertEquals(mapOf(1 to 10000),kept.tacticalCommands.authority);assertEquals(mapOf(99 to 10001),kept.tacticalCommands.entryAuthority)
+        assertEquals(mapOf(1 to 1010000),kept.tacticalCommands.formationLeaders)
+        // Character 5000 keeps its formation, merits and rank although unit 5000 is gone.
+        assertEquals(mapOf(5000 to 3),kept.tacticalCommands.formations)
+        assertEquals(mapOf(5000 to 7L),kept.tacticalCommands.merits);assertEquals(mapOf(5000 to 8),kept.tacticalCommands.ranks)
+        assertEquals(setOf(2),kept.discipline.keys);assertEquals(setOf(1),kept.airTraining.keys)
+        assertEquals(kept,TacticalCommandState.withoutGoneUnits(kept))
+    }
     @Test fun deceasedCommanderCannotIssueSpecialCommandsAndSavedEncouragementIsCancelled() {
         val s=state()
         s.stocks=s.stocks.copy(tacticalCommands=TacticalCommandState(morale=mapOf(1 to 15)))

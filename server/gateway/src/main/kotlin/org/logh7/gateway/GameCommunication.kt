@@ -70,6 +70,10 @@ class GameCommunication(private val presence:GamePresence,private val generation
             require(it.player.generation==expected && it.character.id.toInt()==owner.character && it.player.country==owner.country)
         }
     }
+    /** Before a card is accepted, the other side reads only the identity its room shows. */
+    private fun offered(member:GamePresence.Member,identity:MailIdentity)=presence.forgedIdentity(member)?.character?.let {c->
+        identity.copy(name=(c.surname+" "+c.givenName).trim().take(12),origin=c.origin,rank=c.rank,title="",face=c.face,
+            ageSeconds=Math.multiplyExact(c.age,CharacterMessages.AGE_SECONDS_PER_YEAR)).communicationPeer()} ?: peer(identity)
     private fun books(engine:Communication,owner:MailIdentity)=Wire.addresses(engine.addressBook(owner).map(::peer))
     private fun inbox(engine:Communication,owner:MailIdentity,received:Boolean,all:Boolean=false,post:Int=0):List<ByteArray> {
         val query=Wire.Query(peer(owner,post),all,received)
@@ -242,18 +246,21 @@ class GameCommunication(private val presence:GamePresence,private val generation
                     require(sameChat(actor,recipient)) {"Name-card exchange requires a shared chat"}
                     require(offers.size<1024 || key in offers)
                     offers[key]=Offer(connection,recipient.connection,Math.addExact(now(),60_000))
-                    publish(expected,second,listOf(Wire.exchange(Wire.Exchange(peer(first),peer(second),2,0))),connection)
-                    listOf(Wire.exchange(Wire.Exchange(peer(first),peer(second),1,0)))
+                    publish(expected,second,listOf(Wire.exchange(Wire.Exchange(offered(actor,first),peer(second),2,0))),connection)
+                    listOf(Wire.exchange(Wire.Exchange(peer(first),offered(recipient,second),1,0)))
                 } else {
                     require(command.phase==3 && command.result in 1..2);own(command.second)
                     val offer=checkNotNull(offers.remove(key)) {"No current name-card offer"}
-                    require(offer.to==connection && presence.communicationMember(offer.from)?.let {
-                        it.character.id.toInt()==first.character && sameChat(it,actor)
-                    }==true) {"Name-card connection changed"}
+                    val sender=presence.communicationMember(offer.from)
+                    require(offer.to==connection && sender!=null && sender.character.id.toInt()==first.character &&
+                        sameChat(sender,actor)) {"Name-card connection changed"}
                     val result=if(command.result==2)2 else if(engine.exchange(first,second))1 else 3
                     val packet=Wire.exchange(Wire.Exchange(peer(first),peer(second),4,result))
-                    publish(expected,first,listOf(packet,books(engine,first)),connection)
-                    listOf(packet,books(engine,second))
+                    // Only an accepted card names the real person; a refusal keeps the identities of the offer.
+                    publish(expected,first,listOf(if(result==1)packet else
+                        Wire.exchange(Wire.Exchange(peer(first),offered(actor,second),4,result)),books(engine,first)),connection)
+                    listOf(if(result==1)packet else
+                        Wire.exchange(Wire.Exchange(offered(sender,first),peer(second),4,result)),books(engine,second))
                 }
             }
             0x0f0c -> {

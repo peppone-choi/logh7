@@ -138,6 +138,24 @@ class JusticeActionsTest {
             state=JusticeActions.settle(galaxy,session.copy(gameMillis=(session.gameMillis/1000+day*86400)*1000),accounts.toMutableMap(),state);day++}
         assertTrue(state.social.justice.watches.isEmpty(),"noticed within 60 days")
     }
+    @Test fun aWatchBegunBeforeADisguiseDoesNotAnswerForFreeForTheStrangerInTheRoom() {
+        val later=session.copy(gameMillis=session.gameMillis+60_000)
+        val now=later.gameMillis/1000;val agent=c.copy(country=CountryId(3))
+        val people=accounts+("c" to agent)
+        fun ask(watchedSince:Long,target:Navigator=agent):SocialResult {
+            val s=policy.set(stocks(),OfficeHolding(32,1049,10000)).let {it.copy(social=it.social.copy(justice=it.social.justice.copy(
+                watches=mapOf(10000 to Watch(10000,10002,watchedSince,now+1,CountryId(2))),
+                disguises=mapOf(10002 to Disguise(10002,1,CountryId(2),now-5,now+86400,CountryId(3))))))}
+            val players=people+("c" to target)
+            return SocialActions.evaluate(galaxy,SocialRequest(StrategyActionRequest("a","a",10000,Power.EMPIRE,1,Justice.WATCH,32,9,
+                target=10002,identities=ids)),later,a,s,players.values,players)
+        }
+        val stranger=ask(now-10)
+        assertNull(stranger.rejection);assertEquals(840,stranger.player?.mcp,"a new watch costs as for anyone else")
+        assertEquals(now,stranger.stocks?.social?.justice?.watches?.get(10000)?.since)
+        assertEquals(1000,ask(now-5).player?.mcp,"the watch was begun on this identity")
+        assertEquals(1000,ask(now-10,agent.copy(spotId=10490001)).player?.mcp,"elsewhere the watched person is still reported")
+    }
     @Test fun dailyWatchDetectionUsesRegisteredIntelligenceAndPrefersTheStoredAbility() {
         val start=session.gameMillis/1000+Justice.DAY
         val due=(start..start+1000).first {at->

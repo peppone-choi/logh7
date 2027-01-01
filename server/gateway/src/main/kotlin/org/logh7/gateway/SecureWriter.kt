@@ -15,7 +15,8 @@ internal object SecureWriter {
         fun terminate() {
             try { exchange.close() } finally { ctx.close() }
         }
-        if (!ctx.channel().isActive || ctx.channel().bytesBeforeWritable() > MAX_UNSENT_BYTES || exchange.state == GameExchange.State.CLOSED) { terminate(); return }
+        if (!ctx.channel().isActive || exchange.state == GameExchange.State.CLOSED) { terminate(); return }
+        if (ctx.channel().bytesBeforeWritable() > MAX_UNSENT_BYTES) { exchange.countOverflow(); terminate(); return }
         val rejected = exchange.state == GameExchange.State.REJECTED
         try {
             exchange.submitting(batch)
