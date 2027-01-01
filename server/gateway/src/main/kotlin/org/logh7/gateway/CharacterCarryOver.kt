@@ -20,10 +20,11 @@ object CharacterCarryOver {
     /** Ages are kept as of the session start: AbilityAging, the carry-over and the native information sheet
      * (0054ce58 adds the world clock's years) all count from there. */
     fun ageAtStart(age: Int, elapsedSeconds: Long) = maxOf(1, age - (elapsedSeconds / YEAR_SECONDS).toInt())
-    /** The lobby has no running world clock, so it receives the present age. */
-    fun aged(character: CharacterMessages.Generate, snapshot: WorldSnapshot?) =
+    /** The lobby has no running world clock, so it receives the present age. A snapshot of another generation
+     * says nothing about a character registered in [generation]. */
+    fun aged(character: CharacterMessages.Generate, snapshot: WorldSnapshot?, generation: Long) =
         character.copy(age = minOf(maxOf(character.age, Int.MAX_VALUE / CharacterMessages.AGE_SECONDS_PER_YEAR),
-            ageAtEnd(character.age, snapshot?.session?.elapsedGameSeconds ?: 0)))
+            ageAtEnd(character.age, snapshot?.session?.takeIf { it.generation == generation }?.elapsedGameSeconds ?: 0)))
 
     fun select(snapshot: WorldSnapshot, generated: Map<String, CharacterMessages.Generate>): Map<String, CharacterMessages.Generate> {
         val seconds = snapshot.session?.elapsedGameSeconds ?: return emptyMap()

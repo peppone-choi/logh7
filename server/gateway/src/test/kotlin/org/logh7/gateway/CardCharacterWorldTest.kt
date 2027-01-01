@@ -132,6 +132,14 @@ class CardCharacterWorldTest {
         val other=world.cardCharacters(190,stocks) { error("Unappointed faction must not resolve a person") }
         assertEquals(0,other[8].toInt())
     }
+    @Test fun aPublicOfficeListNeverCarriesTheHoldersAccountFame() {
+        val holder=character.copy(fame=0x01234567)
+        for(viewer in listOf(CountryId(2),CountryId(3),null)) {
+            val response=world.cardCharacters(54,stocks,{CountryId(2)},{holder},viewer=viewer)
+            assertEquals(10000,ByteBuffer.wrap(response).getInt(9))
+            assertEquals(0,ByteBuffer.wrap(response).getInt(23))
+        }
+    }
     @Test fun missingOrWrongFactionIdentityCannotBecomeAnEmptyOffice() {
         assertFails { world.cardCharacters(54,stocks) { null } }
         assertFails { world.cardCharacters(54,stocks) { character.copy(power=3) } }

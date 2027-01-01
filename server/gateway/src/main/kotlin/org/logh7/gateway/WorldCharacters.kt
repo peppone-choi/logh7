@@ -20,10 +20,9 @@ internal object WorldCharacters {
     fun record(character:CharacterMessages.Generate,player:Navigator,viewer:Navigator,
         offices:List<BootstrapMessages.OfficeCard>):ByteArray {
         val friendly=viewer.characterId==player.characterId || viewer.country!=null && viewer.country==player.country
-        val visible=if(viewer.characterId==player.characterId)character else character.copy(fame=0)
-        return BootstrapMessages.character(if(friendly)visible else publicRecord(visible),if(friendly)player.pcp else 0,
+        return BootstrapMessages.character(if(friendly)character else publicRecord(character),if(friendly)player.pcp else 0,
             if(friendly)player.mcp else 0,player.spotId,player.spotOwner,if(friendly)player.returnBase else 0,offices,
-            politicianCardForWire(character,player))
+            politicianCardForWire(character,player),own=viewer.characterId==player.characterId)
     }
 
     /** A world checkpoint is authoritative after admission/defection. Match account, character and

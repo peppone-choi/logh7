@@ -130,7 +130,7 @@ class FameLedger private constructor(private val storage:Storage,private val wor
                     !name.startsWith('@')-> {
                         require(FileAccounts.validName(name)) {"Invalid legacy fame account"}
                         val amount=value.toInt();require(amount>=0)
-                        target.setProperty(name,Math.addExact(target.getProperty(name,"0").toInt(),amount).toString())
+                        target.setProperty(name,minOf(target.getProperty(name,"0").toLong()+amount,Int.MAX_VALUE.toLong()).toString())
                         target.setProperty("@legacy-total/$identity/$name",value)
                     }
                     name.startsWith("@settled/")-> {

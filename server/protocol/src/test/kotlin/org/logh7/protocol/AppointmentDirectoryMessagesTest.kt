@@ -82,7 +82,7 @@ class AppointmentDirectoryMessagesTest {
         assertEquals(10,b.short.toInt());assertEquals(0,b.short.toInt());assertEquals(3,b.get().toInt())
         assertEquals(listOf(0,59,55),(1..3).map { b.short.toInt() })
         assertEquals(0,b.get().toInt());assertEquals(0,b.get().toInt());assertEquals(123,b.int)
-        assertEquals(70L*CharacterMessages.AGE_SECONDS_PER_YEAR,b.int.toLong() and 0xffffffffL)
+        assertEquals(70L*CharacterMessages.GAME_AGE_SECONDS_PER_YEAR,b.int.toLong() and 0xffffffffL)
         assertFalse(b.hasRemaining())
     }
 }
