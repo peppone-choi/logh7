@@ -13,7 +13,8 @@ no longer match its manifest is never activated.
 
 A new release may write formats the old one cannot read, so ``activate`` needs a backup made by
 ``state_backup.py backup`` after the server stopped (one per world). It is refused when the backup is damaged
-or differs from the files on disk. The stores named by the backup also go through the format checks below and are
+or differs from the files on disk. ``--definitions-db`` also needs the server's live backup; only its database part
+is used, because its files are older than the saved state. The stores named by the backup also go through the format checks below and are
 remembered in ``SWITCH.json``, so ``rollback`` checks the same stores without listing them again. A server that
 saves nothing uses ``--no-saved-state`` instead. With ``--definitions-db`` one archive must hold the definitions
 database (the server's live backup does).
@@ -45,12 +46,14 @@ import zipfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from state_backup import (DEFAULT_HEALTH, DEFINITIONS, load, server_running, sha256,  # noqa: E402
-                          state_files)
+from state_backup import (DEFAULT_HEALTH, DEFINITIONS, definitions_line, load, server_running, sha256,  # noqa: E402
+                          state_files, tool_line)
 
 MANIFEST = "release.json"
 # What the last activation left behind: the release it came from, its backups and the checked state paths.
 SWITCH = "SWITCH.json"
+# A database backup older than this may miss published definitions, so the operator has to accept it.
+DEFINITIONS_MAX_AGE_SECONDS = 3600
 FORMAT = "LOGH7-SERVER-RELEASE-1"
 # Country definitions in PostgreSQL (LOGH7_DEFINITIONS_JDBC_URL): a release without this reader starts
 # on its built-in catalog and silently ignores the published definitions.
@@ -389,8 +392,8 @@ def install(args: argparse.Namespace) -> None:
     source, releases = Path(args.build), Path(args.releases)
     if not (source / "lib").is_dir():
         raise SystemExit(f"not an installDist tree: {source}")
-    if (not args.name or "/" in args.name or "\\" in args.name or
-            args.name.rstrip(" .").upper() in ("", "CURRENT", "PREVIOUS")):
+    plain = args.name.rstrip(" .").upper()
+    if "/" in args.name or "\\" in args.name or plain in ("", "CURRENT", "PREVIOUS", SWITCH.upper()) or plain.endswith(".PARTIAL"):
         raise SystemExit(f"bad release name: {args.name}")
     target = releases / args.name
     if target.exists():
@@ -415,13 +418,16 @@ def write_file(path: Path, text: str) -> None:
     partial.replace(path)
 
 
-def backed_up_state(archives: list[Path]) -> dict[str, list[Path]]:
-    """State paths covered by backups that equal the files on disk. Anything else would lose play on the way back."""
-    covered: dict[str, list[Path]] = {"characters": [], "world": [], "session": [], "accounts": [], DEFINITIONS: []}
+def backed_up_state(archives: list[Path]) -> tuple[dict[str, list[Path]], list[Path], list[tuple[str, Path]]]:
+    """(state paths whose backup equals the files on disk, those backups, [(time, backup)] with the definitions DB)."""
+    covered: dict[str, list[Path]] = {"characters": [], "world": [], "session": [], "accounts": []}
+    current: list[Path] = []
+    databases: list[tuple[str, Path]] = []
+    older: list[tuple[Path, dict[str, Path], list[str]]] = []
     for archive in archives:
         manifest = load(archive)
         if any(entry["group"] == DEFINITIONS for entry in manifest["files"]):
-            covered[DEFINITIONS].append(archive)
+            databases.append((manifest["created"], archive))
         roots = {group: Path(root) for group, root in manifest["roots"].items()}
         paths = {"characters": roots["characters"] / manifest["characters"], "world": roots["world"], "session": roots["session"]}
         if "accounts" in manifest:
@@ -429,33 +435,80 @@ def backed_up_state(archives: list[Path]) -> dict[str, list[Path]]:
         live = {(group, name): sha256(path) for group, entries in state_files(**paths).items() for path, name in entries}
         saved = {(entry["group"], entry["name"]): entry["sha256"] for entry in manifest["files"] if entry["group"] != DEFINITIONS}
         changed = sorted("/".join(key) for key in live.keys() | saved.keys() if live.get(key) != saved.get(key))
-        if not changed:
-            for group, path in paths.items():
-                covered[group].append(path)
-        elif archive not in covered[DEFINITIONS]:
+        if changed:
+            older.append((archive, paths, changed))
+            continue
+        current.append(archive)
+        for group, path in paths.items():
+            covered[group].append(path)
+    # A live backup is given for its database; its world still needs a backup taken after the server stopped.
+    for archive, paths, changed in older:
+        if (archive not in [known for _, known in databases] or
+                any(path.resolve() not in resolved(covered[group]) for group, path in paths.items() if group != "accounts")):
             raise SystemExit(f"backup {archive} is older than the saved state ({', '.join(changed[:5])}); "
                              "with the server stopped make a new one: state_backup.py backup")
-    return covered
+    return covered, current, sorted(databases)
 
 
-def require_backup(releases: Path, archives: list[Path], given: dict[str, list[Path]], definitions_db: bool,
-                   no_saved_state: bool) -> dict[str, list[Path]]:
-    """Refuse an activation that could not be undone; returns the state paths the backups cover."""
-    if no_saved_state:
-        if archives or definitions_db or any(given.values()):
+def resolved(paths) -> list[Path]:
+    return [Path(path).resolve() for path in paths]
+
+
+def require_backup(archives: list[Path], given: dict[str, list[Path]], record: dict | None, args: argparse.Namespace,
+                   ) -> tuple[dict[str, list[Path]], list[Path], Path | None]:
+    """Refuse an activation that could not be undone. Returns the covered state paths, their backups and the newest
+    definitions database script."""
+    if args.no_saved_state:
+        if archives or args.definitions_db or any(given.values()):
             raise SystemExit("--no-saved-state is only for a server that saves nothing; give --backup instead")
-        return {}
-    covered = backed_up_state(archives)
-    missing = [str(path) for group, paths in given.items() for path in paths
-               if path.exists() and path.resolve() not in [known.resolve() for known in covered[group]]]
-    if missing or (not covered["characters"] and pointer(releases, "CURRENT")):
-        raise SystemExit("no backup of the saved state" + (f" ({', '.join(missing)})" if missing else "") +
-                         "; a new release may write formats the old one cannot read. With the server stopped run "
-                         "state_backup.py backup and pass it as --backup (nothing was changed)")
-    if definitions_db and not covered[DEFINITIONS]:
-        raise SystemExit("no backup of the country definitions database; also pass the server's live backup as --backup "
-                         "(nothing was changed)")
-    return covered
+        covered, current, databases = {group: [] for group in given}, [], []
+    else:
+        covered, current, databases = backed_up_state(archives)
+        missing = [str(path) + ("" if path.exists() else " (not found: check the path)")
+                   for group, paths in given.items() for path in paths if path.resolve() not in resolved(covered[group])]
+        if missing or not current:
+            raise SystemExit("no backup of the saved state" + (f" ({', '.join(missing)})" if missing else "") +
+                             "; a new release may write formats the old one cannot read. With the server stopped run "
+                             "state_backup.py backup and pass it as --backup, or --no-saved-state for a server that saves "
+                             "nothing (nothing was changed)")
+    before = (record or {}).get("state", {})
+    dropped = [path for group in ("characters", "world", "session") for path in before.get(group, [])
+               if Path(path).resolve() not in resolved(covered[group])]
+    if dropped and not args.fewer_worlds:
+        raise SystemExit(f"the last activation also covered {', '.join(dropped)}; add a --backup of that world, or "
+                         "--fewer-worlds when it is no longer used (nothing was changed)")
+    for path in dropped:
+        print(f"no longer covered: {path}")
+    lost = [path for path in before.get("accounts", []) if Path(path).resolve() not in resolved(covered["accounts"])]
+    if current and (lost or not covered["accounts"]):
+        print("WARNING: no account file in the backup" + (f" ({', '.join(lost)})" if lost else "") +
+              "; when the server uses LOGH7_ACCOUNTS_FILE, make the backup again with --accounts")
+    if not databases:
+        if args.definitions_db:
+            raise SystemExit("no backup of the country definitions database; also pass the server's live backup as --backup "
+                             "(nothing was changed)")
+        return covered, current, None
+    created, database = databases[-1]
+    print(f"definitions database backup: {created[:19]} {database}")
+    age = time.time() - time.mktime(time.strptime(created[:19], "%Y-%m-%dT%H:%M:%S"))
+    if args.definitions_db and abs(age) > DEFINITIONS_MAX_AGE_SECONDS and not args.accept_old_definitions:
+        raise SystemExit(f"the definitions database backup was made at {created[:19]}, not within the last hour; definitions "
+                         "published after it would be lost on the way back. Start the server, make a new live backup and stop "
+                         "it again, or pass --accept-old-definitions when nothing was published since (nothing was changed)")
+    script = next(entry["name"] for entry in load(database)["files"] if entry["group"] == DEFINITIONS)
+    return covered, current, database / DEFINITIONS / script
+
+
+def way_back(releases: Path, health: str | None, backups: list[str], script: str | None) -> str:
+    """The commands that undo the last activation. Each indented line runs as printed."""
+    lines = ["to go back, stop the server and run these lines one by one:"]
+    lines += ["  " + tool_line("state_backup.py", health, "restore", "--force", Path(path).resolve()) for path in backups]
+    if script:
+        lines += ["definitions database only, with the psql connection of LOGH7_DEFINITIONS_JDBC_URL"
+                  + (":" if str(Path(script).parent.parent) in backups else
+                     " (never run state_backup.py restore on this backup, its world files are older):")]
+        lines += ["  " + definitions_line(Path(script))]
+    return "\n".join([*lines, "then:", "  " + tool_line("server_release.py", health, "rollback", "--releases", releases.resolve())])
 
 
 def switch(releases: Path, name: str, health: str | None, characters: list[Path] = (), worlds: list[Path] = (),
@@ -500,43 +553,63 @@ def change_release(args: argparse.Namespace) -> None:
     # Checked without a pairing backup: each store file is checked on its own.
     extra = {"world_definition": args.world_definition, "account_fame": args.account_fame}
     definitions_db = args.definitions_db
-    current = pointer(releases, "CURRENT")
+    current, previous = pointer(releases, "CURRENT"), pointer(releases, "PREVIOUS")
+    backups, script = (record or {}).get("backups", []), (record or {}).get("definitions_script")
+    activating = args.command == "activate" and args.name != current
     if args.command == "activate":
         name = args.name
-        covered = {} if current == name else require_backup(releases, args.backup or [], given, definitions_db, args.no_saved_state)
+        covered = {}
+        if activating:
+            covered, used, found = require_backup(args.backup or [], given, record, args)
+            backups, script = [str(path.resolve()) for path in used], str(found.resolve()) if found else None
     else:
-        name = pointer(releases, "PREVIOUS")
+        if record is not None:
+            # SWITCH.json is written first, then PREVIOUS, then CURRENT.
+            if current == record["from"] and previous != record["to"]:
+                raise SystemExit(f"the switch to {record['to']} did not finish and {current or 'no release'} is still active, so "
+                                 f"there is nothing to roll back; run the same activate again, or go on with {current or 'none'}")
+            if current != record["to"]:
+                raise SystemExit(f"{current} is not the release the last activation switched to; use activate {previous} --backup")
+            name = record["from"]
+        else:
+            name = previous
         if not name:
             raise SystemExit("no previous release to roll back to")
-        if record is not None and record["from"] != name:
-            raise SystemExit(f"{name} is not the release the last activation came from; use activate {name} --backup")
         if record is None and not args.no_saved_state and not any(given.values()):
             raise SystemExit("name the saved state to check (--characters, --world, --session, --accounts)")
         covered = {group: [Path(path) for path in paths] for group, paths in (record or {}).get("state", {}).items()}
+        unknown = [str(path) for group, paths in given.items() for path in paths
+                   if not path.exists() and path.resolve() not in resolved(covered.get(group, []))]
+        if unknown:
+            raise SystemExit(f"saved state not found: {', '.join(unknown)}; check the path")
         for key in extra:
             if extra[key] is None and (record or {}).get(key):
                 extra[key] = Path(record[key])
         definitions_db = definitions_db or bool((record or {}).get("definitions_db"))
 
     def both(group: str) -> list[Path]:
-        return list(dict.fromkeys(path.resolve() for path in [*given[group], *covered.get(group, [])]))
+        return list(dict.fromkeys(resolved([*given[group], *covered.get(group, [])])))
 
     state = {group: both(group) for group in given}
-    backups = [str(path.resolve()) for path in args.backup or []] if args.command == "activate" else (record or {}).get("backups", [])
+
+    def remember() -> None:
+        write_file(record_file, json.dumps(
+            {"from": current, "to": name, "backups": backups, "definitions_script": script, "definitions_db": definitions_db,
+             "state": {group: [str(path) for path in paths] for group, paths in state.items()},
+             **{key: str(path.resolve()) if path else None for key, path in extra.items()}}, ensure_ascii=False, indent=1) + "\n")
+
     try:
         switch(releases, name, args.health, state["characters"], state["world"], definitions_db, extra["world_definition"],
                sessions=state["session"], accounts=state["accounts"], account_fame=extra["account_fame"],
-               before=(lambda: write_file(record_file, json.dumps(
-                   {"from": current, "to": name, "backups": backups, "definitions_db": definitions_db,
-                    "state": {group: [str(path) for path in paths] for group, paths in state.items()},
-                    **{key: str(path.resolve()) if path else None for key, path in extra.items()}},
-                   ensure_ascii=False, indent=1) + "\n")) if args.command == "activate" else None)
+               before=remember if activating else None)
     except SystemExit as refusal:
-        raise SystemExit(f"{refusal}" + (f" [backup before the last activation: {', '.join(backups)}]"
-                                         if args.command == "rollback" and backups else "")) from None
-    if args.command == "activate" and backups and current != name:
-        print("to go back: stop the server, state_backup.py restore --force " + ", ".join(backups) +
-              ", then server_release.py rollback")
+        if args.command == "rollback" and backups:
+            raise SystemExit(f"{refusal}\n{way_back(releases, args.health, backups, script)}") from None
+        raise
+    if activating and backups:
+        print("covered: " + ", ".join(str(path) for path in state["world"]))
+        if current:
+            print(way_back(releases, args.health, backups, script))
         if extra["account_fame"]:
             print(f"keep your own copy of {extra['account_fame']}: a world backup does not hold it")
 
@@ -576,6 +649,10 @@ def main(argv: list[str] | None = None) -> None:
         change.set_defaults(run=change_release)
     use.add_argument("--backup", action="append", type=Path,
                      help="state_backup.py backup taken after the server stopped (repeat for each world)")
+    use.add_argument("--fewer-worlds", action="store_true",
+                     help="a world of the last activation is no longer used and needs no backup")
+    use.add_argument("--accept-old-definitions", action="store_true",
+                     help="no definition was published after the given definitions database backup")
     path = commands.add_parser("classpath")
     path.add_argument("--releases", required=True)
     path.set_defaults(run=classpath)

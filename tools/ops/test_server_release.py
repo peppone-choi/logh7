@@ -1,9 +1,12 @@
 """Checks for server_release.py. Author: Peppone Choi."""
 import hashlib
 import io
+import json
 import struct
+import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import zipfile
 from contextlib import redirect_stdout
@@ -25,7 +28,7 @@ class ServerReleaseTest(unittest.TestCase):
         (self.build / "lib" / "app.jar").write_bytes(b"v1")
         self.releases = root / "releases"
         # These tests are about the format checks; BackupBeforeActivationTest covers the backup itself.
-        backup = patch.object(server_release, "require_backup", lambda *args: {})
+        backup = patch.object(server_release, "require_backup", lambda *args: ({}, [], None))
         backup.start()
         self.addCleanup(backup.stop)
 
@@ -50,7 +53,7 @@ class ServerReleaseTest(unittest.TestCase):
         self.assertEqual("b", (self.releases / "PREVIOUS").read_text().strip())
 
     def test_damaged_release_duplicate_name_and_running_server_are_refused(self):
-        for name in ("current", "Previous", "CURRENT."):
+        for name in ("current", "Previous", "CURRENT.", "switch.json", "b.partial", "b.PARTIAL."):
             with self.assertRaisesRegex(SystemExit, "bad release name"):
                 self.tool("install", str(self.build), "--releases", str(self.releases), "--name", name)
         self.tool("install", str(self.build), "--releases", str(self.releases), "--name", "a")
@@ -557,7 +560,7 @@ class BackupBeforeActivationTest(unittest.TestCase):
         self.assertEqual("new", self.active())
 
         self.save(4)  # the new release moved to its own format
-        with self.assertRaisesRegex(SystemExit, "unsupported session schema 4.*latest"):
+        with self.assertRaisesRegex(SystemExit, r"unsupported session schema 4[\s\S]*latest"):
             self.release("rollback")
         self.assertEqual("new", self.active())
         with redirect_stdout(io.StringIO()):
@@ -574,9 +577,11 @@ class BackupBeforeActivationTest(unittest.TestCase):
         self.assertIsNone(self.active())
 
     def test_a_server_without_saved_state_says_so(self):
-        self.release("activate", "old")
-        with self.assertRaises(SystemExit):
-            self.release("activate", "new")
+        for name in ("old", "new"):
+            with self.assertRaisesRegex(SystemExit, "--no-saved-state"):
+                self.release("activate", name)
+            self.assertIsNone(self.active())
+        self.release("activate", "old", "--no-saved-state")
         self.release("activate", "new", "--no-saved-state")
         self.release("rollback")
         self.assertEqual("old", self.active())
@@ -585,6 +590,142 @@ class BackupBeforeActivationTest(unittest.TestCase):
         latest = self.back_up("latest")
         with self.assertRaisesRegex(SystemExit, "definitions database"):
             self.release("activate", "new", "--backup", latest, "--definitions-db")
+
+    def live(self, name, created=None):
+        """What the running server's backup adds: the definitions database, and no mark for a missing character file."""
+        archive = self.back_up(name)
+        script = archive / "definitions" / "definitions.sql"
+        script.parent.mkdir()
+        script.write_text(f"-- {name}\n")
+        file = archive / "manifest.json"
+        manifest = json.loads(file.read_text(encoding="utf-8"))
+        manifest.pop("no_characters", None)
+        manifest["live"] = True
+        manifest["created"] = created or manifest["created"]
+        manifest["files"].append({"group": "definitions", "name": script.name, "size": script.stat().st_size,
+                                  "sha256": state_backup.sha256(script)})
+        file.write_text(json.dumps(manifest), encoding="utf-8")
+        return archive
+
+    def run_printed(self, text):
+        """Run every printed tool line in a shell, exactly as shown, and return the psql lines."""
+        lines = [line.strip() for line in text.splitlines() if line.startswith("  ")]
+        for line in lines:
+            if not line.startswith("psql"):
+                subprocess.run(line, shell=True, check=True, capture_output=True)
+        return [line for line in lines if line.startswith("psql")]
+
+    def with_definitions_reader(self, name):
+        with zipfile.ZipFile(self.root / f"build-{name}" / "lib" / "persistence.jar", "a") as jar:
+            jar.writestr(server_release.DEFINITIONS_READER, b"")
+        self.release("install", self.root / f"build-{name}", "--name", name + "-db")
+
+    def test_the_printed_way_back_restores_the_newest_save_and_only_the_database_of_the_live_backup(self):
+        self.with_definitions_reader("old")
+        self.with_definitions_reader("new")
+        self.release("activate", "old-db", "--backup", self.back_up("first"))
+        live = self.live("live")
+        self.characters.write_text("pilot=played-on\n")  # between the live backup and the stop
+        with self.assertRaisesRegex(SystemExit, "older than the saved state"):  # its world has no other backup
+            self.release("activate", "new-db", "--backup", live, "--definitions-db")
+        latest = self.back_up("latest")
+        for order in ((live, latest), (latest, live)):
+            out = self.release("activate", "new-db", "--definitions-db", *(x for path in order for x in ("--backup", path)))
+            record = json.loads((self.releases / "SWITCH.json").read_text(encoding="utf-8"))
+            self.assertEqual([str(latest.resolve())], record["backups"])
+            self.assertEqual(str((live / "definitions" / "definitions.sql").resolve()), record["definitions_script"])
+            self.assertIn("definitions database backup: " + time.strftime("%Y-"), out)
+            self.characters.write_text("pilot=new-format\n")
+            self.save(4)
+            with self.assertRaises(SystemExit) as refused:
+                self.release("rollback")
+            self.assertEqual(out[out.index("to go back"):].strip(), str(refused.exception).split("\n", 1)[1].strip())
+            self.assertEqual([state_backup.definitions_line(live / "definitions" / "definitions.sql")], self.run_printed(out))
+            self.assertEqual("pilot=played-on\n", self.characters.read_text())
+            self.assertEqual("old-db", self.active())
+
+    def test_an_old_definitions_backup_needs_an_explicit_yes(self):
+        self.with_definitions_reader("new")
+        old = self.live("old-live", "2026-12-31T00:00:00.000000000")
+        options = ("--backup", self.back_up("latest"), "--backup", old, "--definitions-db")
+        with self.assertRaisesRegex(SystemExit, "made at 2026-12-31T00:00:00.*--accept-old-definitions"):
+            self.release("activate", "new-db", *options)
+        self.assertIsNone(self.active())
+        self.assertIn("2026-12-31T00:00:00", self.release("activate", "new-db", *options, "--accept-old-definitions"))
+
+    def test_two_worlds_one_without_characters_are_both_covered_and_restored(self):
+        first = (self.characters, self.world, self.session)
+        alpha = self.back_up("alpha")
+        beta = self.state / "beta"
+        self.characters, self.world, self.session = beta / "characters.properties", beta / "world", beta / "session"
+        self.world.mkdir(parents=True)
+        self.session.mkdir()
+        (self.world / "CURRENT").write_text("beta")
+        self.save(3)
+        both = ("--backup", alpha, "--backup", self.back_up("beta"))
+        out = self.release("activate", "old", *both)
+        self.assertIn(str(self.world.resolve()), out)
+        self.assertIn("WARNING: no account file", out)
+        with self.assertRaisesRegex(SystemExit, "the last activation also covered .*beta.*--fewer-worlds"):
+            self.release("activate", "new", "--backup", alpha)
+        with self.assertRaisesRegex(SystemExit, "the last activation also covered"):
+            self.release("activate", "new", "--no-saved-state")
+        self.assertEqual("old", self.active())
+        out = self.release("activate", "new", *both)
+        # Both worlds move on, and the second gets its first character.
+        self.save(4)
+        self.characters.write_text("pilot=first\n")
+        made, (self.characters, self.world, self.session) = self.characters, first
+        self.save(4)
+        self.run_printed(out)
+        self.assertEqual("old", self.active())
+        self.assertFalse(made.exists())
+        self.assertEqual("pilot=first\n", next(self.root.glob("beta.replaced-*/characters/*")).read_text())
+        self.assertEqual("pilot=1008040000\n", self.characters.read_text())
+        # A character made after the backup makes that backup old.
+        made.write_text("pilot=second\n")
+        with self.assertRaisesRegex(SystemExit, "older than the saved state .characters/characters.properties"):
+            self.release("activate", "new", *both)
+        self.assertIn("no longer covered", self.release("activate", "new", "--backup", alpha, "--fewer-worlds"))
+
+    def test_mistyped_state_paths_are_named(self):
+        latest = self.back_up("latest")
+        typo = self.characters.with_name("charcters.properties")
+        with self.assertRaisesRegex(SystemExit, "charcters.properties .not found: check the path"):
+            self.release("activate", "new", "--backup", latest, "--characters", typo)
+        self.release("activate", "old", "--backup", latest)
+        self.release("activate", "new", "--backup", latest)
+        with self.assertRaisesRegex(SystemExit, "saved state not found"):
+            self.release("rollback", "--characters", typo)
+
+    def test_a_switch_stopped_between_the_pointers_is_recognized(self):
+        latest = self.back_up("latest")
+        real = server_release.write_file
+
+        def stop_at(name):
+            def write(path, text):
+                if path.name == name:
+                    raise OSError("power loss")
+                real(path, text)
+            return patch.object(server_release, "write_file", write)
+
+        with stop_at("CURRENT"), self.assertRaises(OSError):
+            self.release("activate", "old", "--backup", latest)
+        with self.assertRaisesRegex(SystemExit, "did not finish and no release is still active"):
+            self.release("rollback")
+        self.release("activate", "old", "--backup", latest)
+        for pointer in ("PREVIOUS", "CURRENT"):
+            with self.subTest(stopped_before=pointer):
+                with stop_at(pointer), self.assertRaises(OSError):
+                    self.release("activate", "new", "--backup", latest)
+                with self.assertRaisesRegex(SystemExit, "the switch to new did not finish and old is still active"):
+                    self.release("rollback")
+                self.assertEqual("old", self.active())
+        self.release("activate", "new", "--backup", latest)
+        with stop_at("CURRENT"), self.assertRaises(OSError):
+            self.release("rollback")
+        self.release("rollback")  # an unfinished rollback is simply run again
+        self.assertEqual("old", self.active())
 
     def test_interrupted_steps_leave_the_old_release_and_can_be_repeated(self):
         self.release("activate", "old", "--backup", self.back_up("first"))

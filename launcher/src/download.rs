@@ -26,23 +26,22 @@ fn https_agents(base: &str) -> Result<Vec<ureq::Agent>, String> {
     {
         return Err("HTTPS 패치 주소 형식이 올바르지 않습니다".into());
     }
+    Ok(trusted_tls().into_iter().map(https_agent).collect())
+}
+
+fn https_agent(tls: ureq::tls::TlsConfig) -> ureq::Agent {
     let timeout = Some(Duration::from_secs(30));
-    Ok(trusted_tls()
-        .into_iter()
-        .map(|tls| {
-            ureq::Agent::config_builder()
-                .https_only(true)
-                .max_redirects(0)
-                .timeout_resolve(timeout)
-                .timeout_connect(timeout)
-                .timeout_recv_response(timeout)
-                .timeout_per_read(timeout)
-                .timeout_per_write(timeout)
-                .tls_config(tls)
-                .build()
-                .new_agent()
-        })
-        .collect())
+    ureq::Agent::config_builder()
+        .https_only(true)
+        .max_redirects(0)
+        .timeout_resolve(timeout)
+        .timeout_connect(timeout)
+        .timeout_recv_response(timeout)
+        .timeout_per_read(timeout)
+        .timeout_per_write(timeout)
+        .tls_config(tls)
+        .build()
+        .new_agent()
 }
 
 /// 서버를 확인하는 TLS 설정을 시도할 순서대로 준다: 시스템의 신뢰 인증서, 내장한 공개 인증기관 목록.
@@ -66,8 +65,23 @@ pub(crate) fn trusted_tls() -> Vec<ureq::tls::TlsConfig> {
         .collect()
 }
 
-/// 서버를 확인하지 못해 요청을 보내기 전에 끝난 오류.
-pub(crate) fn untrusted(error: &ureq::Error) -> bool {
+/// 서버 인증서를 발급한 기관이 목록에 없다는 오류. 이때만 다음 인증서 목록으로 다시 연결한다.
+/// 인증서는 요청을 보내기 전에 확인하므로 서버는 아직 아무 요청도 받지 않았다. 만료와 이름 불일치는
+/// 목록을 바꿔도 같고, 그 밖의 TLS 오류는 요청을 보낸 뒤에도 난다.
+pub(crate) fn unknown_issuer(error: &ureq::Error) -> bool {
+    use rustls::{CertificateError, Error::InvalidCertificate};
+    let cause = match error {
+        ureq::Error::Rustls(error) => Some(error),
+        ureq::Error::Io(error) => error.get_ref().and_then(|inner| inner.downcast_ref()),
+        _ => None,
+    };
+    matches!(
+        cause,
+        Some(InvalidCertificate(CertificateError::UnknownIssuer))
+    )
+}
+
+fn untrusted(error: &ureq::Error) -> bool {
     match error {
         ureq::Error::Tls(_) | ureq::Error::Rustls(_) => true,
         ureq::Error::Io(error) => error.kind() == std::io::ErrorKind::InvalidData,
@@ -76,17 +90,22 @@ pub(crate) fn untrusted(error: &ureq::Error) -> bool {
 }
 
 const UNTRUSTED: &str = "HTTPS 인증 또는 암호화 연결 실패";
+const UNKNOWN_ISSUER: &str = "HTTPS 인증 또는 암호화 연결 실패(인증서 발급 기관을 모름)";
 
 fn get_https(agents: &[ureq::Agent], base: &str, relative: &str) -> Result<Vec<u8>, String> {
-    let mut result = Err(UNTRUSTED.to_string());
+    let mut result = Err(UNKNOWN_ISSUER.to_string());
     for agent in agents {
         result = get_https_with(agent, base, relative);
-        if result.as_ref().err().is_none_or(|error| error != UNTRUSTED) {
+        if result
+            .as_ref()
+            .err()
+            .is_none_or(|error| error != UNKNOWN_ISSUER)
+        {
             break;
         }
     }
     result.map_err(|error| {
-        if error == UNTRUSTED {
+        if error == UNTRUSTED || error == UNKNOWN_ISSUER {
             format!("{error}. PC의 날짜와 시간, 패치 주소를 확인하세요")
         } else {
             error
@@ -106,6 +125,7 @@ fn get_https_with(agent: &ureq::Agent, base: &str, relative: &str) -> Result<Vec
     }
     let mut reply = agent.get(url).call().map_err(|error| match error {
         ureq::Error::StatusCode(code) => format!("패치 서버 응답 HTTP {code}"),
+        error if unknown_issuer(&error) => UNKNOWN_ISSUER.into(),
         error if untrusted(&error) => UNTRUSTED.into(),
         ureq::Error::HostNotFound => "패치 서버 주소를 찾지 못했습니다".into(),
         ureq::Error::Timeout(_) => "HTTPS 패치 요청 시간이 초과됐습니다".into(),
@@ -411,6 +431,138 @@ mod tests {
             sha256(b"client")
         )
         .into_bytes()
+    }
+
+    /// 시험용 인증기관과 `localhost` 인증서를 만든다. 개인 키를 저장소에 두지 않으려고 매번 새로 만든다.
+    fn certificates(root: &Path) {
+        let git = std::env::var_os("ProgramFiles")
+            .map(|folder| Path::new(&folder).join("Git/usr/bin/openssl.exe"))
+            .filter(|path| path.is_file());
+        let openssl = git.unwrap_or_else(|| "openssl".into());
+        let run = |line: &str| {
+            let output = std::process::Command::new(&openssl)
+                .args(line.split(' '))
+                .current_dir(root)
+                .output()
+                .expect("이 시험에는 openssl(Git for Windows에 포함)이 필요합니다");
+            assert!(output.status.success(), "{line}: {output:?}");
+        };
+        for name in ["ca", "other"] {
+            run(&format!(
+                "req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=LOGH7-test-{name} -addext basicConstraints=critical,CA:TRUE -keyout {name}.key -out {name}.pem"
+            ));
+            run(&format!("x509 -in {name}.pem -outform DER -out {name}.der"));
+        }
+        fs::write(root.join("leaf.ext"), "subjectAltName=DNS:localhost\n").unwrap();
+        run("req -new -newkey rsa:2048 -nodes -subj /CN=localhost -keyout leaf.key -out leaf.csr");
+        run(
+            "x509 -req -in leaf.csr -CA ca.pem -CAkey ca.key -CAcreateserial -days 1 -extfile leaf.ext -outform DER -out leaf.der",
+        );
+        run("pkcs8 -topk8 -nocrypt -in leaf.key -outform DER -out leaf-key.der");
+    }
+
+    /// 접속마다 `answer`를 보낸다. `None`이면 요청을 받은 뒤 TLS가 아닌 바이트를 보낸다. (접속 수, 요청 수)를 센다.
+    fn serve_https(
+        root: &Path,
+        answer: Option<&'static [u8]>,
+    ) -> (u16, std::sync::Arc<[std::sync::atomic::AtomicUsize; 2]>) {
+        use rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer};
+        use std::sync::{Arc, atomic::Ordering::SeqCst};
+        let config = rustls::ServerConfig::builder_with_provider(Arc::new(
+            rustls::crypto::ring::default_provider(),
+        ))
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(
+            vec![CertificateDer::from(
+                fs::read(root.join("leaf.der")).unwrap(),
+            )],
+            PrivatePkcs8KeyDer::from(fs::read(root.join("leaf-key.der")).unwrap()).into(),
+        )
+        .unwrap();
+        let config = Arc::new(config);
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let counts: Arc<[std::sync::atomic::AtomicUsize; 2]> = Arc::default();
+        let seen = counts.clone();
+        thread::spawn(move || {
+            for tcp in listener.incoming() {
+                seen[0].fetch_add(1, SeqCst);
+                let session = rustls::ServerConnection::new(config.clone()).unwrap();
+                let mut stream = rustls::StreamOwned::new(session, tcp.unwrap());
+                let (mut request, mut chunk) = (Vec::new(), [0u8; 1024]);
+                while !request.windows(4).any(|w| w == b"\r\n\r\n") {
+                    match stream.read(&mut chunk) {
+                        Ok(n) if n > 0 => request.extend_from_slice(&chunk[..n]),
+                        _ => break,
+                    }
+                }
+                if request.is_empty() {
+                    continue;
+                }
+                seen[1].fetch_add(1, SeqCst);
+                match answer {
+                    Some(body) => {
+                        let _ = write!(
+                            stream,
+                            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                            body.len()
+                        );
+                        let _ = stream.write_all(body);
+                        stream.conn.send_close_notify();
+                        let _ = stream.flush();
+                    }
+                    None => {
+                        let _ = stream.sock.write_all(&[0xff; 64]);
+                        let _ = stream.sock.read(&mut chunk);
+                    }
+                }
+            }
+        });
+        (port, counts)
+    }
+
+    #[test]
+    fn only_an_unknown_issuer_moves_on_to_the_next_certificate_list() {
+        use std::sync::atomic::Ordering::SeqCst;
+        use ureq::tls::{Certificate, RootCerts, TlsConfig};
+        let root = std::env::temp_dir().join(format!("logh7-https-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        certificates(&root);
+        let trusting = |name: &str| {
+            let der = fs::read(root.join(name)).unwrap();
+            let roots = RootCerts::from([Certificate::from_der(&der).to_owned()].into_iter());
+            https_agent(TlsConfig::builder().root_certs(roots).build())
+        };
+        let count = |counts: &[std::sync::atomic::AtomicUsize; 2]| {
+            [counts[0].load(SeqCst), counts[1].load(SeqCst)]
+        };
+        let (port, counts) = serve_https(&root, Some(b"body"));
+        let base = format!("https://localhost:{port}");
+        // 첫 목록이 발급 기관을 모르면 다음 목록으로 잇고, 서버는 요청을 한 번만 받는다.
+        let agents = [trusting("other.der"), trusting("ca.der")];
+        assert_eq!(get_https(&agents, &base, "a").unwrap(), b"body");
+        assert_eq!(count(&counts), [2, 1]);
+        // 어느 목록에도 없으면 요청을 보내지 않는다.
+        let agents = [trusting("other.der"), trusting("other.der")];
+        let error = get_https(&agents, &base, "a").unwrap_err();
+        assert!(error.starts_with(UNKNOWN_ISSUER), "{error}");
+        assert_eq!(count(&counts), [4, 1]);
+        // 이름이 다른 인증서는 다음 목록으로 다시 연결하지 않는다.
+        let agents = [trusting("ca.der"), trusting("ca.der")];
+        let error = get_https(&agents, &format!("https://127.0.0.1:{port}"), "a").unwrap_err();
+        assert!(
+            error.starts_with(&format!("{UNTRUSTED}. PC의 날짜")),
+            "{error}"
+        );
+        assert_eq!(count(&counts), [5, 1]);
+        // 요청을 보낸 뒤 깨진 TLS도 마찬가지다.
+        let (port, counts) = serve_https(&root, None);
+        assert!(get_https(&agents, &format!("https://localhost:{port}"), "a").is_err());
+        assert_eq!(count(&counts), [1, 1]);
+        fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

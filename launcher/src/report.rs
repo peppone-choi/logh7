@@ -49,7 +49,7 @@ pub fn parse_origin(text: &str) -> Result<String, String> {
     }
 }
 
-/// 서버가 받아들였으면 true. 서버를 확인하지 못한 연결은 아무것도 보내지 않았으므로 다음 인증서 목록으로 잇는다.
+/// 서버가 받아들였으면 true. 발급 기관을 모르는 연결은 아무것도 보내지 않았으므로 그때만 다음 인증서 목록으로 잇는다.
 pub fn send(origin: &str, stage: Stage) -> bool {
     let deadline = Instant::now() + TIMEOUT;
     if !origin.starts_with("https://") {
@@ -63,7 +63,7 @@ pub fn send(origin: &str, stage: Stage) -> bool {
             break;
         };
         match post(origin, stage, Some(tls), left) {
-            Err(error) if crate::download::untrusted(&error) => {}
+            Err(error) if crate::download::unknown_issuer(&error) => {}
             result => return result.is_ok_and(|status| status == 200),
         }
     }
