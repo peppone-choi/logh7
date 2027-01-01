@@ -1214,12 +1214,14 @@ class GameExchange(
                                 else listOf(checkNotNull(TacticalMotionMessages.reply(player,gameSeconds())))
                             } else {
                                 println("tactical move rejected account=${identity.account} units=${move.units.map {it.id}} reason=${result.rejection} velocity=${move.velocity} engine=${player.energy?.values?.get(0)}")
+                                // A flagship that has just left the field has no tactical unit; close the client's own request instead.
                                 val unit=TacticalBootstrap(checkNotNull(navigation.snapshot()),world.galaxy,player,::currentCharacterById)
-                                    .units.single {it.id==player.unitId}
-                                val pose=org.logh7.protocol.TacticalMoveMessages.Point(unit.x,unit.y,0f)
-                                listOf(org.logh7.protocol.TacticalMoveMessages.reply(move.copy(units=listOf(
-                                    org.logh7.protocol.TacticalMoveMessages.Unit(unit.id,unit.direction,pose)),velocity=0f,
-                                    direction=unit.direction,waypoints=listOf(pose)),gameSeconds(),0,false))
+                                    .units.singleOrNull {it.id==player.unitId}?.let {
+                                        org.logh7.protocol.TacticalMoveMessages.Unit(it.id,it.direction,
+                                            org.logh7.protocol.TacticalMoveMessages.Point(it.x,it.y,0f))
+                                    } ?: move.units.first()
+                                listOf(org.logh7.protocol.TacticalMoveMessages.reply(move.copy(units=listOf(unit),velocity=0f,
+                                    direction=unit.direction,waypoints=listOf(unit.position)),gameSeconds(),0,false))
                             }
                             replies+commandCorps(identity.account)
                         }

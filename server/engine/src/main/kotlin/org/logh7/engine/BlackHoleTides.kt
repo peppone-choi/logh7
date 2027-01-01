@@ -41,13 +41,18 @@ object BlackHoleTides {
     /** A still unit in a gravity zone starts drifting to the edge; moving, turning or edge units are left alone.
      * [maxVelocity] is the unit's own parallel-move limit (a flagship's engine output); none means no drift. */
     fun drift(galaxy: Galaxy, motion: TacticalMotion, now: Long, maxVelocity: Float = DRIFT_VELOCITY): TacticalMotion? {
-        if (motion.velocity != 0f || motion.rotation != null || motion.turnRate > 0f) return null
+        // An arrived path keeps its turn rate; only one still holding a destination (no engine output) is left alone.
+        val waiting = motion.turnRate > 0f && motion.waypoints != listOf(motion.origin.position)
+        if (motion.velocity != 0f || motion.rotation != null || waiting) return null
         val edge = edge(galaxy, motion.grid) ?: return null
         val pose = motion.pose(now)
         val velocity = minOf(DRIFT_VELOCITY, maxVelocity)
         if (atEdge(edge, pose.position) || now > 0xffffffffL || !(velocity > 0f)) return null
         return TacticalMotion(motion.grid, now, pose, velocity, pose.direction, listOf(edge), parallel = true, waitSeconds = 0)
     }
+    /** Whether [motion] is the pull started by [drift] rather than an ordered move. */
+    fun drifting(galaxy: Galaxy, motion: TacticalMotion) =
+        motion.parallel && motion.velocity > 0f && motion.waypoints.singleOrNull()?.let { it == edge(galaxy, motion.grid) } == true
     /** Removes [percent]% (rounded down) of every active ship unit, doubled for a unit held at the field edge
      * ([seconds] given); units below 100 boats lose nothing. */
     fun loss(outfit: OutfitStock, percent: Int, galaxy: Galaxy? = null, seconds: Long? = null): OutfitStock {

@@ -79,7 +79,8 @@ internal object TacticalFleetMotion {
             return reject(NavigationRejection.RANGE)
         val baseMotions=requestedMotions.mapValues {(id,motion)->
             val guard=ships.singleOrNull {it.second.id==id}?.first
-            if(motion.velocity>0f)motion.copy(velocity=GuardCombat.speed(motion.velocity,guard,id)) else motion
+            // Fast guard hulls (110..120%) must stay inside the motion's full speed of 1.
+            if(motion.velocity>0f)motion.copy(velocity=minOf(1f,GuardCombat.speed(motion.velocity,guard,id))) else motion
         }
         val (motions, commands)=withAirSlowdown(baseMotions,stocks.tacticalCommands)
         var next=stocks.copy(tacticalCommands=commands)

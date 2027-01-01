@@ -529,4 +529,121 @@ class TacticalFleetMotionTest {
         assertNotNull(nav.apply(personal,session,s.stocks).player)
         assertEquals(entered.commandRange,nav.snapshot(1).getValue("pilot").commandRange)
     }
+
+    /** Checklist A11: one battlefield from a replaced order to a failed save. Uses the live 24x command wait. */
+    @Test fun chainedHelmOrdersKeepOneAuthoritativePathThroughDelayReloadEngineLossAndRefusals() {
+        val s=state();val flagship=1010000;val east=(Math.PI/2).toFloat()
+        var nav=Navigation(galaxy,s.nav,NavigationPolicy());var p=production(s)
+        val events=mutableListOf<TacticalMovement>()
+        var online=true
+        fun at(offset:Long)=session.copy(gameMillis=(now+offset)*1000,participants=if(online)session.participants else
+            session.participants.mapValues {(_,member)->member.copy(online=false,connection=null)})
+        fun order(offset:Long,command:TacticalMove)=TacticalFleetMotion.move(request(command.units).copy(tacticalMove=command),
+            at(offset),galaxy,nav,p,p.snapshot(1)!!,s.commit,24)
+        fun stop(offset:Long,ids:List<Int>)=TacticalSupportOperations.stop(request(ids).copy(tacticalMove=null,
+            tacticalStop=TacticalStop(ids)),at(offset),galaxy,nav,p,p.snapshot(1)!!,s.commit)
+        fun tick(offset:Long):Set<Int> {
+            events.clear();TacticalCombat.settle(at(offset),galaxy,nav,p,s.commit,onMovement=events::add)
+            return events.map {it.unit}.toSet()
+        }
+        fun reload() {nav=Navigation(galaxy,s.nav,NavigationPolicy());p=production(s)}
+        fun motion(id:Int)=if(id==flagship)s.players.getValue("pilot").motion!! else
+            s.stocks.outfits.getValue(1).activeShips!!.values.single {it.id==id}.tactical!!.motion
+        fun at(offset:Long,id:Int,x:Float,y:Float,direction:Float) {
+            val pose=motion(id).pose(now+offset)
+            assertEquals(x,pose.position.x,0.001f);assertEquals(y,pose.position.y,0.001f)
+            assertEquals(direction,pose.direction,0.001f)
+        }
+        fun refused(reason:NavigationRejection,offset:Long,command:TacticalMove) {
+            val players=s.players;val stocks=s.stocks
+            assertEquals(reason,order(offset,command).rejection)
+            assertEquals(players,s.players);assertEquals(stocks,s.stocks)
+        }
+        val all=listOf(1,2,flagship)
+        // A turn given during the move's wait replaces it: the old path never starts.
+        assertNotNull(order(0,TacticalMove(all,1f,0f,listOf(TacticalPoint(0f,10f)))).player)
+        assertNotNull(order(16,TacticalMove(all,0f,east,listOf(TacticalPoint(0f,0f)),maneuver=TacticalManeuver.TURN)).player)
+        assertEquals(emptySet(),tick(130))
+        at(130,1,0f,0f,0f);at(130,2,0f,0.8f,0f);at(130,flagship,0f,0.5f,0f)
+        assertEquals(all.toSet(),tick(136));assertTrue(events.all {it.waypoint==-1})
+        at(136,1,0f,0f,east);at(136,2,0.8f,0f,east);at(136,flagship,0.5f,0f,east)
+        // The parallel move starts from the turned formation and continues after a disconnect and a reopened store.
+        assertNotNull(order(136,TacticalMove(all,1f,0f,listOf(TacticalPoint(10f,0f)),parallel=true)).player)
+        online=false;reload()
+        assertEquals(emptySet(),tick(260))
+        at(260,1,2f,0f,east);at(260,2,2.8f,0f,east);at(260,flagship,2.5f,0f,east)
+        online=true;reload()
+        // Less ENGINE slows only the flagship, without a second wait.
+        assertNotNull(nav.apply(request(listOf(flagship)).copy(tacticalMove=null,unitId=flagship,
+            energy=TacticalEnergy(listOf(20)+List(10){0})),at(266),p.snapshot(1)!!).player)
+        reload()
+        assertEquals(setOf(1,2),tick(277))
+        at(277,1,10f,0f,east);at(277,2,10.8f,0f,east);at(277,flagship,6.6f,0f,east)
+        assertEquals(0.1f,motion(flagship).velocity,0.0001f)
+        // A sunk, foreign or out-of-field member refuses the whole selection and leaves every path alone.
+        val fleet=s.stocks.outfits.getValue(1)
+        s.stocks=s.stocks.copy(outfits=s.stocks.outfits+(1 to fleet.copy(activeShips=ActiveShipUnits(
+            fleet.activeShips!!.values.map {if(it.id==2)it.copy(boats=0,damaged=0) else it}))))
+        reload()
+        val north=TacticalMove(listOf(1,flagship),1f,0f,listOf(TacticalPoint(10f,10f)))
+        refused(NavigationRejection.BUSY,290,north.copy(units=all))
+        refused(NavigationRejection.CARD,290,north.copy(units=listOf(1,99,flagship)))
+        refused(NavigationRejection.UNIT,290,north.copy(units=listOf(1,98,flagship)))
+        refused(NavigationRejection.RANGE,290,north.copy(units=listOf(flagship,1),waypoints=listOf(TacticalPoint(100_000f,0f))))
+        assertFailsWith<IllegalArgumentException> {north.copy(velocity=Float.NaN)}
+        assertFailsWith<IllegalArgumentException> {north.copy(direction=Float.NaN)}
+        assertFailsWith<IllegalArgumentException> {TacticalPoint(100_001f,0f)}
+        // A failed save publishes nothing; the same order works once storage is back.
+        s.fail=true
+        val players=s.players;val stocks=s.stocks;val live=nav.snapshot(1)
+        assertFailsWith<java.io.IOException> {order(290,north)}
+        assertEquals(players,s.players);assertEquals(stocks,s.stocks);assertEquals(live,nav.snapshot(1))
+        s.fail=false;reload()
+        val accepted=order(290,north)
+        assertEquals(setOf(1,flagship),accepted.tacticalMotions.keys)
+        assertEquals(1f,motion(1).velocity);assertEquals(0.2f,motion(flagship).velocity,0.0001f)
+        // Stopping inside the wait drops that order for good, also after a reload.
+        assertNotNull(stop(330,listOf(1,flagship)).player)
+        reload()
+        assertEquals(emptySet(),tick(500))
+        at(500,1,10f,0f,east);at(500,flagship,7.9f,0f,east)
+    }
+    @Test fun aShipSunkDuringTheWaitDoesNotKeepTheOthersFromFinishingTheirTurn() {
+        val s=state()
+        val accepted=move(s,Navigation(galaxy,s.nav,NavigationPolicy()),production(s),request().copy(tacticalMove=
+            TacticalMove(listOf(2,1),0f,1f,listOf(TacticalPoint(0f,0f)),maneuver=TacticalManeuver.TURN)))
+        val fleet=s.stocks.outfits.getValue(1)
+        s.stocks=s.stocks.copy(outfits=s.stocks.outfits+(1 to fleet.copy(activeShips=ActiveShipUnits(
+            fleet.activeShips!!.values.map {if(it.id==2)it.copy(boats=0,damaged=0) else it}))))
+        val events=mutableListOf<TacticalMovement>()
+        val deadline=accepted.tacticalMotions.getValue(1).startsAt
+        TacticalCombat.settle(session.copy(gameMillis=deadline*1000),galaxy,Navigation(galaxy,s.nav,NavigationPolicy()),
+            production(s),s.commit,onMovement=events::add)
+        val turned=events.single()
+        assertEquals(1,turned.unit)
+        assertEquals(accepted.tacticalMotions.getValue(1).pose(deadline),turned.motion!!.pose(deadline))
+    }
+    @Test fun aShipThatLeftTheFieldRefusesTheWholeSelection() {
+        val s=state()
+        val fleet=s.stocks.outfits.getValue(1);val gone=fleet.activeShips!!.values.single {it.id==2}
+        val rest=ActiveShipUnits(fleet.activeShips!!.values-gone);val left=ActiveShipUnits(listOf(gone.copy(tactical=null)))
+        s.stocks=s.stocks.copy(outfits=s.stocks.outfits+mapOf(1 to fleet.copy(units=UnitInventory(rest.quantities()),activeShips=rest),
+            3 to OutfitStock(3,2,OutfitKind.FLEET,1000,30,units=UnitInventory(left.quantities()),activeShips=left,position=OutfitPosition(2487))),
+            warehouses=s.stocks.warehouses+(30 to OutfitWarehouse(30,2,OutfitKind.FLEET,1000,3)),
+            tacticalCommands=s.stocks.tacticalCommands.copy(authority=mapOf(2 to 10000)))
+        val p=production(s);val players=s.players;val stocks=s.stocks
+        assertEquals(NavigationRejection.CARD,move(s,Navigation(galaxy,s.nav,NavigationPolicy()),p).rejection)
+        assertEquals(players,s.players);assertEquals(stocks,s.stocks)
+    }
+    @Test fun guardHullSpeedAppliesToAPlayersMoveWithinFullSpeed() {
+        for((option,speed) in listOf(2 to 1f,12 to 0.7f)) {
+            val s=state();val stack=UnitStack(GuardShips.option(option)!!.baseKind)
+            val ships=ActiveShipUnits(listOf(ActiveShipUnit(1,stack,tactical=ai(0f))))
+            s.stocks=s.stocks.copy(outfits=s.stocks.outfits+(1 to OutfitStock(1,2,OutfitKind.PATROL,1000,10,commanderId=10000,
+                units=UnitInventory(ships.quantities()),activeShips=ships,position=OutfitPosition(2488),guard=mapOf(1 to option))),
+                warehouses=s.stocks.warehouses+(10 to OutfitWarehouse(10,2,OutfitKind.PATROL,1000)))
+            val moved=move(s,Navigation(galaxy,s.nav,NavigationPolicy()),production(s),request(listOf(1)))
+            assertEquals(speed,moved.tacticalMotions.getValue(1).velocity,0.0001f)
+        }
+    }
 }

@@ -115,8 +115,13 @@ class TacticalEntryWireTest {
             val second=fixture.join(fixture.account(1),true,false).client
             second.send(SyntheticClient.opcode(0x0f00));through(second,0x0f01)
             // A peer arriving between 0f00 and 0f02 must not start another native
-            // model import before the own-character anchor exists. Strict expect rejects 0f1f.
-            first.request(SyntheticClient.opcode(0x0300),0x0301,"pending tactical bootstrap clock")
+            // model import before the own-character anchor exists. The connection's own
+            // once-a-second refresh may still arrive before the clock reply.
+            first.send(SyntheticClient.opcode(0x0300))
+            do {
+                val opcode=ByteBuffer.wrap(first.receive()).getShort(4).toInt()
+                assertNotEquals(0x0f1f,opcode,"a peer's arrival reopened tactics before 0f02")
+            } while(opcode!=0x0301)
             first.send(SyntheticClient.opcode(0x0f02))
             // Initialization first sends the viewer's individual definition, followed by
             // the complete battlefield definition before the 0f03 acknowledgement.
