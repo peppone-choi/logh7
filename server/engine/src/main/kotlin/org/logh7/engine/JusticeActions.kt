@@ -240,7 +240,8 @@ object JusticeActions {
                         d.copy(releaseAt=now+Justice.SEVERE_DAYS*Justice.DAY,severe=true)))))
                     else -> return reject(SocialRejection.COMMAND)
                 }
-                return pay(next,p,players.filter {(k,v)->accounts[k]!=v})
+                // A lenient judgment changes the rank even when the detainee does not move.
+                return pay(next,p,players.filter {(k,v)->accounts[k]!=v || i.value==Justice.LENIENT && v.characterId==i.target})
             }
         }
         return reject(SocialRejection.COMMAND)

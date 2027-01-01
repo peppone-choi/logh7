@@ -95,6 +95,7 @@ class JusticeActionsTest {
         val lenient=act(a,"a",Justice.JUDGMENT,7,10002,value=Justice.LENIENT,s=detained)
         assertNull(lenient.rejection);val s=assertNotNull(lenient.stocks)
         assertFalse(s.social.justice.detained(10002));assertEquals(9,s.strategic.people.getValue(10002).rank);assertEquals(50,s.strategic.people.getValue(10002).merit)
+        assertTrue(accounts.keys.single {accounts.getValue(it).characterId==10002} in lenient.navigators,"the demoted person is told even without moving")
         val severe=assertNotNull(act(a,"a",Justice.JUDGMENT,7,10002,value=Justice.SEVERE,s=detained).stocks)
         val d=severe.social.justice.detentions.getValue(10002);assertTrue(d.severe);assertEquals(session.gameMillis/1000+60*86400,d.releaseAt)
         assertEquals(SocialRejection.BUSY,act(c,"c",Justice.PERMIT,0,10001,value=1,s=detained).rejection,"a detainee cannot act")

@@ -293,10 +293,11 @@ class WorldEngine(scope: CoroutineScope, private val rules: SessionRules = Sessi
             navigation.snapshot(session.generation).mapNotNull { (account, player) ->
                 val connection=session.participants[account]?.connection ?: return@mapNotNull null
                 val id=player.characterId
-                id.takeIf { (id in coupOffices || player.returnBase==0 && (before[account]?.returnBase ?: 0)>0) &&
+                // A defeat notice still carries the previous cards, so it does not replace an office refresh.
+                id.takeIf { (id in coupOffices || player.returnBase==0 && (before[account]?.returnBase ?: 0)>0 &&
+                    impacts.none {it.departed==player && it.recipients[id]==connection}) &&
                     id !in experienced &&
-                    occupations.none {it.recipients[id]==connection} && fortressSunk.none {it==player} &&
-                    impacts.none {it.departed==player && it.recipients[id]==connection} }
+                    occupations.none {it.recipients[id]==connection} && fortressSunk.none {it==player} }
             }
         val officeTargets=if(previousSocial==null || settledStocks==null) emptySet() else
             ProposalActions.approvedOfficeTargets(previousSocial.proposals,settledStocks.social.proposals)
