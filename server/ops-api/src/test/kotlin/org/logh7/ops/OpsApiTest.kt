@@ -61,7 +61,7 @@ class OpsApiTest {
         val text = Files.readString(file)
         if (text.isEmpty()) return emptyList()
         assertTrue(text.endsWith("\n"))
-        val field = Regex("\"([A-Za-z]+)\":\"([A-Za-z0-9._:+-]+)\"")
+        val field = Regex("\"([A-Za-z]+)\":\"([A-Za-z0-9._:+ -]+)\"")
         return text.dropLast(1).split('\n').map { line ->
             assertTrue(line.startsWith('{') && line.endsWith('}'))
             val fields = line.substring(1, line.length - 1).split(',')
