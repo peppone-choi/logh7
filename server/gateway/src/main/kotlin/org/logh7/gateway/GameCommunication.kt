@@ -71,7 +71,7 @@ class GameCommunication(private val presence:GamePresence,private val generation
         }
     }
     /** Before a card is accepted, the other side reads only the identity its room shows. */
-    private fun offered(member:GamePresence.Member,identity:MailIdentity)=presence.disguise(member.player)?.character?.let {c->
+    private fun offered(member:GamePresence.Member,identity:MailIdentity)=presence.forgedIdentity(member)?.character?.let {c->
         identity.copy(name=(c.surname+" "+c.givenName).trim().take(12),origin=c.origin,rank=c.rank,title="",face=c.face,
             ageSeconds=Math.multiplyExact(c.age,CharacterMessages.AGE_SECONDS_PER_YEAR)).communicationPeer()} ?: peer(identity)
     private fun books(engine:Communication,owner:MailIdentity)=Wire.addresses(engine.addressBook(owner).map(::peer))
@@ -251,13 +251,12 @@ class GameCommunication(private val presence:GamePresence,private val generation
                 } else {
                     require(command.phase==3 && command.result in 1..2);own(command.second)
                     val offer=checkNotNull(offers.remove(key)) {"No current name-card offer"}
-                    require(offer.to==connection && presence.communicationMember(offer.from)?.let {
-                        it.character.id.toInt()==first.character && sameChat(it,actor)
-                    }==true) {"Name-card connection changed"}
+                    val sender=presence.communicationMember(offer.from)
+                    require(offer.to==connection && sender!=null && sender.character.id.toInt()==first.character &&
+                        sameChat(sender,actor)) {"Name-card connection changed"}
                     val result=if(command.result==2)2 else if(engine.exchange(first,second))1 else 3
                     val packet=Wire.exchange(Wire.Exchange(peer(first),peer(second),4,result))
                     // Only an accepted card names the real person; a refusal keeps the identities of the offer.
-                    val sender=checkNotNull(presence.communicationMember(offer.from))
                     publish(expected,first,listOf(if(result==1)packet else
                         Wire.exchange(Wire.Exchange(peer(first),offered(actor,second),4,result)),books(engine,first)),connection)
                     listOf(if(result==1)packet else

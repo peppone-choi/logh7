@@ -458,6 +458,9 @@ class GamePresence(private val npcDialogue:NpcCombatDialogue?=null,
                     "[임무] $name 임무 "+(if(reward>0)"완료(공적 +$reward)." else "종료.")),event.seconds)}}
             for((id,merit) in event.merits) {
                 val person=snapshot.navigators.values.singleOrNull {it.characterId==id} ?: continue
+                // A forged identity earns nothing here; its record must not change or name the real person.
+                if(id!=current.characterId && (disguise(person) ?:
+                    members.values.firstOrNull {it.character.id==id.toLong()}?.let(::forgedIdentity))!=null)continue
                 val character=characterById(id)?.let {WorldCharacters.view(it,snapshot)}?.copy(merit=merit) ?: continue
                 val cards=members.values.singleOrNull {it.character.id==id.toLong()}?.offices.orEmpty()
                 packets+=BootstrapMessages.changedCharacter(WorldCharacters.record(character,person,current,cards))
@@ -756,14 +759,14 @@ class GamePresence(private val npcDialogue:NpcCombatDialogue?=null,
         val target = members.values.singleOrNull { it.character.id == id.toLong() &&
             it.player.generation == viewer.player.generation && (it.connection == connection || visible(viewer, it)) } ?: return null
         // The profile must not name the person, duties or outfit behind the identity the room shows.
-        val forged = if (target.connection == connection) null else disguise(target.player)
+        val forged = if (target.connection == connection) null else forgedIdentity(target)
         return if (forged == null) target else target.copy(character = forged.character, offices = emptyList(), outfit = 0)
     }
     /** 0322 of a visible infiltrator asked by the country it pretends to serve; a refusal would expose it. */
     @Synchronized internal fun forgedDetail(connection: String, id: Int): CharacterMessages.Generate? {
         val viewer = members[connection] ?: return null
         val target = members.values.singleOrNull { it.character.id == id.toLong() && visible(viewer, it) } ?: return null
-        return disguise(target.player)?.takeIf { it.country == viewer.player.country }?.character
+        return forgedIdentity(target)?.takeIf { it.country == viewer.player.country }?.character
     }
     @Synchronized fun spotPortrait(connection:String,id:Int): CharacterMessages.Generate? {
         val viewer=members[connection] ?: return null
@@ -773,7 +776,7 @@ class GamePresence(private val npcDialogue:NpcCombatDialogue?=null,
             val peer=member.player
             member.connection!=connection && member.character.id==id.toLong() && !member.character.generated &&
                 room.generation==peer.generation && room.grid==peer.grid && room.baseId==peer.baseId &&
-                room.spotId==peer.spotId && room.spotOwner==peer.spotOwner && disguise(peer)==null
+                room.spotId==peer.spotId && room.spotOwner==peer.spotOwner && forgedIdentity(member)==null
         }?.character
     }
     /** Spot zero means one's own ship, not a public room shared by every undocked player. */
@@ -822,9 +825,22 @@ class GamePresence(private val npcDialogue:NpcCombatDialogue?=null,
     }
     /** U-17 侵入: the forged identity everyone else reads for a navigator, or null when it shows its own. */
     @Volatile internal var disguise: (Navigator) -> DisguiseIdentity? = { null }
+    /** The world's current navigator of the same character; [Member.player] may still be the one before a committed move. */
+    @Volatile internal var committed: (Navigator) -> Navigator? = { it }
     /** Checksums of the last record built for each viewer connection, by the shown person's connection. */
     private val sentRecords = mutableMapOf<String, MutableMap<String, Long>>()
-    private val shownAs = mutableMapOf<String, DisguiseIdentity?>()
+    private class Shown(val identity: DisguiseIdentity?, val player: Navigator)
+    private val shownAs = mutableMapOf<String, Shown>()
+    private fun samePlace(a: Navigator, b: Navigator) = a.generation == b.generation && a.grid == b.grid &&
+        a.baseId == b.baseId && a.spotId == b.spotId && a.spotOwner == b.spotOwner
+    /** What others see of [member] now. Returning or being caught ends the disguise together with a move, but the room
+     * still holds the person until its own update: the forged identity stays until then. */
+    @Synchronized internal fun forgedIdentity(member: Member): DisguiseIdentity? = disguise(member.player) ?:
+        shownAs[member.connection]?.takeIf { it.identity != null && samePlace(it.player, member.player) &&
+            committed(member.player)?.let { now -> samePlace(now, member.player) } != true }?.identity
+    /** Records what [member] is shown as from now on; true when viewers must be told. */
+    private fun identityChanged(member: Member, forged: DisguiseIdentity?) =
+        shownAs.put(member.connection, Shown(forged, member.player))?.identity != forged
     private fun checksum(record: ByteArray) = java.util.zip.CRC32().apply { update(record) }.value
     /** Viewers fall into two groups: the country the person belongs to, or pretends to, and everyone else. */
     private fun insider(member: Member, viewer: Member, forged: DisguiseIdentity?) = viewer.player.country != null &&
@@ -840,11 +856,11 @@ class GamePresence(private val npcDialogue:NpcCombatDialogue?=null,
             if (insider) player.baseId else 0)
     }
     /** The record to send to [viewer] now; later updates are compared with it. */
-    @Synchronized fun character(member: Member, viewer: Member): ByteArray = record(member, viewer, disguise(member.player)).also {
+    @Synchronized fun character(member: Member, viewer: Member): ByteArray = record(member, viewer, forgedIdentity(member)).also {
         if (viewer.connection in members) sentRecords.getOrPut(viewer.connection, ::mutableMapOf)[member.connection] = checksum(it)
     }
     /** What other people see; the person's own client gets [ownUnit]. */
-    fun unit(member: Member): ByteArray = disguise(member.player)?.let { unit(member, it.character, 0) } ?: ownUnit(member)
+    @Synchronized fun unit(member: Member): ByteArray = forgedIdentity(member)?.let { unit(member, it.character, 0) } ?: ownUnit(member)
     private fun ownUnit(member: Member) =
         unit(member, member.character.copy(shipKind=member.player.hull?.kind ?: member.character.shipKind), member.outfit)
     private fun unit(member: Member, character: CharacterMessages.Generate, outfit: Int) = BootstrapMessages.unit(character,
@@ -853,11 +869,11 @@ class GamePresence(private val npcDialogue:NpcCombatDialogue?=null,
     /** A disguise can end without its bearer doing anything, e.g. when the base changes hands. */
     private fun refreshDisguises(generation: Long) {
         for (member in members.values.filter { it.player.generation == generation &&
-            it.connection in shownAs && disguise(it.player) != shownAs[it.connection] }) publish(member, member)
+            it.connection in shownAs && forgedIdentity(it) != shownAs.getValue(it.connection).identity }) publish(member, member)
     }
     private fun publish(previous: Member, member: Member) {
-        val forged = disguise(member.player)
-        val identityChanged = forged != shownAs.put(member.connection, forged)
+        val forged = forgedIdentity(member)
+        val identityChanged = identityChanged(member, forged)
         val records = HashMap<Boolean, ByteArray>()
         members.values.filter { visible(it, member) }.forEach { viewer ->
             val after = records.getOrPut(insider(member, viewer, forged)) { record(member, viewer, forged) }
@@ -919,8 +935,8 @@ class GamePresence(private val npcDialogue:NpcCombatDialogue?=null,
             error("Strategy character cache capacity exceeded")
         }
         if(previous!=null && !sameBattlefield(previous.player,member.player))combatHails.remove(member.connection)
-        val forged = disguise(member.player)
-        val identityChanged = forged != shownAs.put(member.connection, forged)
+        val forged = forgedIdentity(member)
+        val identityChanged = identityChanged(member, forged)
         members.values.filter { it.connection != member.connection }.forEach { viewer ->
             val old = before[viewer.connection].orEmpty()
             val next = peers(viewer)

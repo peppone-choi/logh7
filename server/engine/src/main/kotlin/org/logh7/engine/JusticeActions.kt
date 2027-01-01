@@ -228,10 +228,12 @@ object JusticeActions {
                 if(!holds || i.card !in Justice.raidCards)return reject(SocialRejection.CARD)
                 val t=targetNav ?: return reject(SocialRejection.LOCATION)
                 val current=j.watches[i.characterId]
-                // While the watch lasts, asking again reports the target's current place without cost.
-                if(current?.target==i.target && (current.country==own || current.country==null && own.value in 2..3))
-                    return SocialResult(p,s,outcome=1,found=if(t.baseId==0)0 else maxOf(t.spotId,1))
                 val sameSpot=p.spotId!=0 && t.baseId==p.baseId && t.spotId==p.spotId && t.spotOwner==p.spotOwner && !t.cpPaused
+                // A person in the room under an identity forged after the watch began is a stranger: a free answer would link the names.
+                val stranger=sameSpot && current!=null && EspionageActions.disguise(s,t)?.let {it.since>current.since}==true
+                // While the watch lasts, asking again reports the target's current place without cost.
+                if(!stranger && current?.target==i.target && (current.country==own || current.country==null && own.value in 2..3))
+                    return SocialResult(p,s,outcome=1,found=if(t.baseId==0)0 else maxOf(t.spotId,1))
                 if(!sameSpot)return reject(SocialRejection.LOCATION)
                 return pay(s.copy(social=s.social.copy(justice=j.copy(watches=j.watches+(i.characterId to
                     Watch(i.characterId,i.target,now,now+Justice.DAY,own)))))).let {if(it.rejection==null)it.copy(outcome=1,found=maxOf(t.spotId,1)) else it}

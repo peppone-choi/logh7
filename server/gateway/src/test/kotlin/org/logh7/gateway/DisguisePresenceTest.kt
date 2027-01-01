@@ -146,30 +146,114 @@ class DisguisePresenceTest {
             assertEquals("Realname Tru",Wire.exchange(body(accepted)).second.name)
         }
     }
-    @Test fun anEncryptedConnectionInTheRoomNeverReceivesTheRealPerson() {
+    @Test fun anOffererWhoLeavesDuringTheExchangeDoesNotFailTheAcceptingSide() {
+        val hub=GamePresence();val own=mutableListOf<ByteArray>()
+        hub.update(viewer(10002,host,mutableListOf()));hub.update(viewer(10004,host,own));own.clear()
+        val (from,to)=listOf(10002,10004).map {MailIdentity("a$it",it,host,"Viewer$it",face=1,ageSeconds=1)}
+        var saved:CommunicationState?=null
+        val store=object:CommunicationStore {
+            override fun load()=saved
+            override fun save(state:CommunicationState) {saved=state;if(state.addresses.values.any {it.isNotEmpty()})hub.remove("v10002")}
+        }
+        fun body(packet:ByteArray)=packet.copyOfRange(4,packet.size)
+        GameCommunication(hub,{1},{_,id->listOf(from,to).singleOrNull {it.character==id}},{false},{store}).use {service->
+            service.handle("v10002",from,1,body(Wire.exchange(Wire.Exchange(from.communicationPeer(),Wire.Peer(10004),1,0))),now)
+            val invite=Wire.exchange(body(own.single {opcode(it)==0x0f0b}))
+            val reply=service.handle("v10004",to,1,body(Wire.exchange(invite.copy(phase=3,result=1))),now)
+            assertNull(hub.communicationMember("v10002"),"the offerer left while the cards were stored")
+            assertEquals(1,Wire.exchange(body(reply.first {opcode(it)==0x0f0b})).result)
+        }
+    }
+    @Test fun theForgedIdentityStaysInTheRoomUntilThePersonsOwnMoveArrives() {
+        val hub=GamePresence();val forged=identity();var world=room;var active=true
+        hub.disguise={player->forged.takeIf {active && player.characterId==1001}}
+        hub.committed={player->if(player.characterId==1001)world else player}
+        val seen=mutableListOf<ByteArray>();val late=mutableListOf<ByteArray>();val compatriot=mutableListOf<ByteArray>()
+        hub.update(viewer(10002,host,seen));hub.update(spy());seen.clear()
+        // The world has sent the agent home; the room has not been told yet.
+        active=false;world=room.copy(baseId=1177,spotId=11770003)
+        hub.refreshBaseOwnership(1,null,emptyList());assertTrue(seen.isEmpty())
+        val newcomer=viewer(10004,CountryId(42),late)
+        late+=hub.update(newcomer).peers.flatMap {listOf(hub.character(it,newcomer),hub.unit(it))}
+        assertTrue(late.any {opcode(it)==0x0323 && ByteBuffer.wrap(it).getInt(6)==1001});late.forEach {assertNothingReal(it)}
+        assertNothingReal(profile(assertNotNull(hub.detail("v10004",1001))))
+        assertEquals(forged.character,hub.forgedDetail("v10002",1001));assertNull(hub.spotPortrait("v10002",1001))
+        // The agent's own update takes it out of the room and ends the forged identity.
+        hub.update(viewer(10003,home,compatriot));compatriot.forEach {assertNothingReal(it)}
+        compatriot.clear();seen.clear();late.clear()
+        hub.update(spy().copy(player=world))
+        (seen+late).forEach {assertNothingReal(it)};assertNull(hub.detail("v10002",1001))
+        assertTrue(compatriot.any {it.holds(text("Realname"))})
+        assertEquals(real,assertNotNull(hub.detail("v10003",1001)).character)
+    }
+    @Test fun anOccupationThatEndsTheDisguiseInPlaceShowsTheRealPersonAtOnce() {
+        val hub=GamePresence();val forged=identity();var active=true
+        hub.disguise={player->forged.takeIf {active && player.characterId==1001}}
+        val seen=mutableListOf<ByteArray>();val watcher=viewer(10004,CountryId(42),seen)
+        hub.update(watcher);hub.update(spy());seen.clear()
+        val galaxy=Galaxy(listOf(GalaxySystem(3,2487,4,"Here",2)),listOf(
+            GalaxyBase(1049,2487,80,0,"Here",0,20f,86400,0,0f,2f)),Power.entries.associateWith {2487})
+        val snapshot=WorldSnapshot(0,0,SessionSnapshot(1,250,0,0,emptyMap(),1,1,null),
+            navigators=mapOf("spy" to room,"watcher" to watcher.player),
+            planetStocks=PlanetStocks(1,0,mapOf(1049 to PlanetStock(1049,3,0,1000,1000,1000))))
+        active=false
+        // Nobody is a recipient, so only the closing refresh can tell the room.
+        hub.occupation(BaseOccupation(1,2487,1049,Allegiance.Country(host),home,250,emptyMap(),emptyMap(),emptyMap()),snapshot,
+            WorldBootstrap(galaxy,CountryCatalogLoader.load()),{null},{_,_,_->emptyList()})
+        assertEquals(listOf(0x0356,0x0325),seen.map(::opcode))
+        assertContentEquals(BootstrapMessages.changedCharacter(WorldCharacters.record(real,room,watcher.player,spy().offices)),seen[0])
+    }
+    @Test fun aMeritNoticeTellsOnlyTheInfiltratorItself() {
+        val hub=GamePresence();val forged=identity();val seen=mutableListOf<ByteArray>();val own=mutableListOf<ByteArray>()
+        hub.disguise={player->forged.takeIf {player.characterId==1001}}
+        val watcher=viewer(10000,host,seen)
+        hub.update(watcher);hub.update(spy(own));seen.clear();own.clear()
+        val galaxy=Galaxy(listOf(GalaxySystem(3,2487,4,"Here",2)),listOf(
+            GalaxyBase(1049,2487,80,0,"Here",0,20f,86400,0,0f,2f)),Power.entries.associateWith {2487})
+        val snapshot=WorldSnapshot(0,0,SessionSnapshot(1,250,0,0,emptyMap(),1,1,null),
+            navigators=mapOf("spy" to room,"watcher" to watcher.player),
+            planetStocks=PlanetStocks(1,0,mapOf(1049 to PlanetStock(1049,2,0,1000,1000,1000))))
+        val payload=ByteBuffer.allocate(21).putInt(100).putInt(20).putInt(10000).put(1).putInt(1).putInt(1010000).array()
+        val order=TacticalQueuedCommand(10000,2487,100,120,TacticalCommand(0x420,listOf(1),target=1010000,payload=payload.map {it.toInt() and 255}))
+        hub.tacticalCommand(TacticalCommandResult(1,order,120,mapOf(10000 to watcher.connection,1001 to "spy"),
+            merits=mapOf(1001 to 30L,10000 to 40L)),snapshot,galaxy) {id->if(id==1001)real else watcher.character}
+        fun changed(packets:List<ByteArray>)=packets.filter {opcode(it)==0x0356}.map {ByteBuffer.wrap(it).getInt(7)}
+        assertEquals(listOf(10000),changed(seen));seen.forEach {assertNothingReal(it)}
+        assertTrue(1001 in changed(own))
+    }
+    /** One server with a watcher (10000) and the infiltrator (10001), disguised 10 seconds after [now]. */
+    private fun world(name:String,watcherCountry:CountryId=host,sameRoom:Boolean=true,watchedSince:Long?=null,block:(LoadFixture)->Unit) {
         val galaxy=Galaxy(listOf(GalaxySystem(3,2487,4,"Home",2),GalaxySystem(4,2015,4,"Other",3)),listOf(
             GalaxyBase(1049,2487,80,0,Capital.EMPIRE.baseName,0,20f,86400,0,0f,2f),
             GalaxyBase(1177,2015,80,0,Capital.ALLIANCE.baseName,0,20f,86400,0,0f,2f)),
             mapOf(Power.EMPIRE to 2487,Power.ALLIANCE to 2015))
         val square=galaxy.facilities.getValue(1049).single {it.kind==2}.spots.single().id
-        var players=mapOf("load-000" to room.copy(characterId=10000,country=host,spotId=square,returnBase=1049,hull=null,
+        val elsewhere=galaxy.facilities.getValue(1049).flatMap {it.spots}.first {it.id!=square}.id
+        var players=mapOf("load-000" to room.copy(characterId=10000,country=watcherCountry,spotId=square,returnBase=1049,hull=null,
             shipStyle=ShipStyleId.fromLegacy(Power.EMPIRE),cpRecoveryAt=now,pcp=500,mcp=500),
-            "load-001" to room.copy(characterId=10001,spotId=square,cpRecoveryAt=now))
+            "load-001" to room.copy(characterId=10001,spotId=if(sameRoom)square else elsewhere,cpRecoveryAt=now))
         val empty=PlanetStocks(1,0,galaxy.bases.associate {it.id to PlanetStock(it.id,if(it.id==1049)2 else 3,0,
             2000,200,300,PlanetEconomy(1000,600,70,80),treasury=200)},deploymentInitialized=true)
         var stocks=empty.copy(social=empty.social.copy(justice=empty.social.justice.copy(
-            disguises=mapOf(10001 to disguise.copy(character=10001)))))
+            disguises=mapOf(10001 to disguise.copy(character=10001,since=now+10)),
+            watches=watchedSince?.let {mapOf(10000 to Watch(10000,10001,it,it+86400,watcherCountry))}.orEmpty())))
         val navigation=object:NavigationStore {override fun load()=players;override fun save(value:Map<String,Navigator>){players=value}}
         val inventory=object:PlanetStockStore {override fun load()=stocks;override fun save(value:PlanetStocks){stocks=value}}
         val committer=object:WorldStateCommitter {
             override fun saveWorld(navigation:Map<String,Navigator>,inventory:PlanetStocks?){players=navigation;stocks=checkNotNull(inventory)}
         }
-        val files=Files.createDirectory(directory.resolve("disguise"))
+        val files=Files.createDirectory(directory.resolve(name))
         val characters=CharacterCreation(files.resolve("characters.properties"))
-        assertTrue(characters.carry("load-000",CharacterProfile(plain,host,ShipStyleId.fromLegacy(Power.EMPIRE))))
+        assertTrue(characters.carry("load-000",CharacterProfile(plain.copy(power=watcherCountry.value),watcherCountry,ShipStyleId.fromLegacy(Power.EMPIRE))))
         assertTrue(characters.carry("load-001",CharacterProfile(real.copy(id=10001,generated=true),home,ShipStyleId.fromLegacy(Power.ALLIANCE))))
         LoadFixture(files,2,LoadMetrics(),galaxy,ticking=false,navigationStore=navigation,stockStore=inventory,
-            worldStateCommitter=committer,powerByIndex={if(it==1)3 else 2}).use {server->
+            worldStateCommitter=committer,powerByIndex={if(it==1)3 else watcherCountry.value}).use(block)
+    }
+    /** The requester's 1200 directory of [command]. */
+    private fun directory(command:Int,card:Int=0)=ByteBuffer.allocate(31).putShort(0x1200).putInt(10000).putShort(0x7f00)
+        .putShort(command.toShort()).putShort(card.toShort()).putShort(0).putInt(0).put(1).putInt(0).putShort(0).putInt(0).putShort(36).array()
+    @Test fun anEncryptedConnectionInTheRoomNeverReceivesTheRealPerson() {
+        world("disguise",watchedSince=now) {server->
             val agent=server.join(server.account(1),false,false).client
             agent.send(SyntheticClient.opcode(0x0f00));repeatUntil(agent,0x0f01)
             val watcher=server.join(server.account(0),false,false).client
@@ -184,14 +268,36 @@ class DisguisePresenceTest {
             assertTrue(ask(about(0x0322),0x0323).holds(text("Schmidt")))
             ask(ByteBuffer.allocate(11).putShort(0x032e).putInt(10001).putInt(1).put(CountryImageMessages.SPOT_PORTRAIT_MODE.toByte()).array(),0x032f)
             // The 会見 directory lists the people standing in the same spot.
-            val directory=ByteBuffer.allocate(31).putShort(0x1200).putInt(10000).putShort(0x7f00).putShort(87).putShort(0).putShort(0)
-                .putInt(0).put(1).putInt(0).putShort(0).putInt(0).putShort(36).array()
-            assertTrue(ask(directory,0x1202).holds(text("Schmidt")))
+            assertTrue(ask(directory(87),0x1202).holds(text("Schmidt")))
+            // Raid and watch list the same room; a watch begun on the real name does not name the stranger.
+            for(command in listOf(Justice.RAID,Justice.WATCH))
+                assertTrue(ask(directory(command,32),0x1202).holds(text("Schmidt")),"directory $command")
             // The world catalogue also holds numbers such as base 1177, so values are checked in the records about people.
             received.forEach {packet->
                 for(secret in listOf("Realname","Trueself","Secretship"))assertFalse(packet.holds(text(secret)),"%04x names $secret".format(opcode(packet)))
                 if(opcode(packet) in listOf(0x0323,0x0356,0x0325,0x0355,0x032f,0x1202))assertNothingReal(packet)
             }
+            // A search looks a person up by the real name, wherever the person is.
+            val search=ask(directory(Justice.SEARCH,32),0x1202)
+            assertTrue(search.holds(text("Realname")));assertFalse(search.holds(text("Schmidt")))
+        }
+    }
+    @Test fun compatriotDirectoriesNameTheIdentityTheRoomShows() {
+        world("compatriot",watcherCountry=home) {server->
+            val watcher=server.join(server.account(0),false,false).client
+            watcher.send(SyntheticClient.opcode(0x0f00));repeatUntil(watcher,0x0f01)
+            for(command in (10..13)+CoupActions.CONSPIRACY) {
+                watcher.send(directory(command));val rows=repeatUntil(watcher,0x1202)
+                assertTrue(rows.holds(text("Schmidt")),"directory $command");assertNothingReal(rows,"directory $command")
+            }
+        }
+    }
+    @Test fun aWatchedPersonElsewhereKeepsTheNameTheWatchBeganWith() {
+        for((since,name) in listOf(now to "Realname",now+10 to "Schmidt"))world("watch$name",sameRoom=false,watchedSince=since) {server->
+            val watcher=server.join(server.account(0),false,false).client
+            watcher.send(SyntheticClient.opcode(0x0f00));repeatUntil(watcher,0x0f01)
+            watcher.send(directory(Justice.WATCH,32));val rows=repeatUntil(watcher,0x1202)
+            for(other in listOf("Realname","Schmidt"))assertEquals(other==name,rows.holds(text(other)),"$other in the watch begun as $name")
         }
     }
     private fun repeatUntil(client:SyntheticClient,wanted:Int,received:MutableList<ByteArray> = mutableListOf()):ByteArray {

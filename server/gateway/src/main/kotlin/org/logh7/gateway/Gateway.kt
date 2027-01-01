@@ -148,6 +148,8 @@ class Gateway(private val captureDirectory: Path? = null, private val accounts: 
         val presence = if (world != null && navigation != null) GamePresence(npcDialogue,npcProfiles) else null
         livePresence = presence
         val disguises=DisguiseIdentities()
+        presence?.committed={player->navigation?.snapshot()?.navigators?.values?.firstOrNull {
+            it.characterId==player.characterId && it.generation==player.generation}}
         presence?.disguise={player->navigation?.snapshot()?.let {snapshot->
             snapshot.planetStocks?.let {org.logh7.engine.EspionageActions.disguise(it,player)}?.let {d->
                 disguises.of(player.generation,d) {snapshot.navigators.entries.firstOrNull {
