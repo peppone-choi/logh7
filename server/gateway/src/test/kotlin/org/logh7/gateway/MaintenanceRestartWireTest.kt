@@ -206,6 +206,8 @@ class MaintenanceRestartWireTest {
         World(1, "Alpha", registry).use { alpha -> World(2, "Beta", registry).use { beta ->
             val worlds = listOf(alpha, beta)
             fun same(moment: String) {
+                // Spent CP becomes experience whenever a world next advances; settle both before comparing them.
+                worlds.forEach { it.clock() }
                 assertEquals(beta.players(), alpha.players(), "$moment: CP, position and navigation work")
                 assertEquals(beta.stocks(), alpha.stocks(), "$moment: money, warehouses, cargo, offices and orders")
             }
