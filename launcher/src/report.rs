@@ -74,12 +74,43 @@ pub fn send(origin: &str, stage: Stage) -> bool {
             stage.code(),
             env!("CARGO_PKG_VERSION")
         ))
-        .is_ok()
+        // 따라가지 않은 리다이렉트는 오류가 아닌 3xx로 돌아온다.
+        .is_ok_and(|response| response.status().as_u16() == 200)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::{Read, Write};
+
+    #[test]
+    fn only_a_200_answer_counts_as_reported() {
+        for (status, expected) in [
+            ("200 OK", true),
+            ("302 Found\r\nLocation: /moved", false),
+            ("429 Too Many Requests", false),
+        ] {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let origin = format!("http://{}", listener.local_addr().unwrap());
+            let server = std::thread::spawn(move || {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut request = Vec::new();
+                let mut buffer = [0; 1024];
+                while !String::from_utf8_lossy(&request).contains("&version=") {
+                    let read = stream.read(&mut buffer).unwrap();
+                    assert!(read > 0);
+                    request.extend_from_slice(&buffer[..read]);
+                }
+                write!(
+                    stream,
+                    "HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                )
+                .unwrap();
+            });
+            assert_eq!(send(&origin, Stage::Download), expected, "{status}");
+            server.join().unwrap();
+        }
+    }
 
     #[test]
     fn only_a_bare_https_or_loopback_origin_is_accepted() {
