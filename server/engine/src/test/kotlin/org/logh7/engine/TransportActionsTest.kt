@@ -178,14 +178,14 @@ class TransportActionsTest {
         assertEquals(StrategyActionRejection.TARGET,act(load(pack.id).copy(value=2),after).rejection)
     }
     @Test fun capturedSourcePackagesServeNeitherOwnerWhileLoadedCargoStillDeliversOnce() {
-        val heinessen=GalaxyBase(1051,2488,80,0,Capital.ALLIANCE.baseName,0,20f,86400,0,0f,2f)
-        val world=Galaxy(galaxy.systems,galaxy.bases+heinessen,galaxy.starts)
+        val heinessen=GalaxyBase(1051,Capital.ALLIANCE.grid,80,0,Capital.ALLIANCE.baseName,0,20f,86400,0,0f,2f)
+        val world=Galaxy(galaxy.systems+GalaxySystem(5,Capital.ALLIANCE.grid,4,"Capital",3),galaxy.bases+heinessen,galaxy.starts)
         val both=SessionSimulation(SessionRules.load()).also {
             it.join("officer",Power.EMPIRE,false,"o");it.join("captain",Power.EMPIRE,false,"c")
             it.join("quartermaster",Power.ALLIANCE,false,"q");it.join("skipper",Power.ALLIANCE,false,"s")
         }.exportState()
-        val quartermaster=officer.copy(characterId=10002,country=Power.ALLIANCE.country,baseId=1051,grid=2488)
-        val skipper=quartermaster.copy(characterId=10003,baseId=1050)
+        val quartermaster=officer.copy(characterId=10002,country=Power.ALLIANCE.country,baseId=1051,grid=Capital.ALLIANCE.grid)
+        val skipper=quartermaster.copy(characterId=10003,baseId=1050,grid=2488)
         val pilots=mapOf("officer" to officer,"captain" to captain,"quartermaster" to quartermaster,"skipper" to skipper)
         fun run(r:StrategyActionRequest,s:PlanetStocks,pilot:Navigator=pilots.getValue(r.account))=
             StrategyActions.evaluate(world,r,both,pilot,s)
