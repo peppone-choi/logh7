@@ -59,6 +59,11 @@ def server_running(url: str | None) -> bool:
         return not isinstance(failure, ConnectionRefusedError)
 
 
+def account_files(accounts: Path) -> list[tuple[Path, str]]:
+    """The account file and the operator sanctions the server keeps beside it, as far as they exist."""
+    return [(p, p.name) for p in (accounts, accounts.with_name(accounts.name + ".sanctions")) if p.is_file()]
+
+
 def state_files(characters: Path, world: Path, session: Path, accounts: Path | None = None) -> dict[str, list[tuple[Path, str]]]:
     """Group -> [(absolute file, relative name)] for every non-lock state file."""
     def tree(root: Path) -> list[tuple[Path, str]]:
@@ -74,7 +79,7 @@ def state_files(characters: Path, world: Path, session: Path, accounts: Path | N
     if accounts is not None:  # Operator account edits (LOGH7_ACCOUNTS_FILE) are state too.
         if not accounts.is_file():
             raise SystemExit(f"accounts file not found: {accounts}")
-        groups["accounts"] = [(accounts, accounts.name)]
+        groups["accounts"] = account_files(accounts)
     return groups
 
 
@@ -88,8 +93,8 @@ def surviving_files(characters: Path, world: Path, session: Path, accounts: Path
                       and (p.name == characters.name or p.name.startswith(characters.name + "."))) \
         if characters.parent.is_dir() else []
     groups = {"characters": [(p, p.name) for p in siblings], "world": tree(world), "session": tree(session)}
-    if accounts is not None and accounts.is_file():
-        groups["accounts"] = [(accounts, accounts.name)]
+    if accounts is not None:
+        groups["accounts"] = account_files(accounts)
     return groups
 
 
@@ -187,13 +192,15 @@ def restore(args: argparse.Namespace) -> None:
     roots = {k: Path(v) for k, v in manifest["roots"].items()}
     characters = roots["characters"] / manifest["characters"]
     accounts = roots["accounts"] / manifest["accounts"] if "accounts" in manifest else None
-    present = characters.exists() or (accounts is not None and accounts.exists()) or \
+    # Siblings may be the only survivors and may not exist in the selected backup.
+    surviving = surviving_files(characters, roots["world"], roots["session"], accounts)
+    present = any(surviving.values()) or characters.exists() or (accounts is not None and accounts.exists()) or \
         any(roots[g].is_dir() and any(roots[g].iterdir()) for g in ("world", "session"))
     if present:
         if not args.force:
             raise SystemExit("state already exists at the backup paths; rerun with --force to replace it")
         saved = Path(f"{archive}.replaced-{time.strftime('%Y%m%d-%H%M%S')}")
-        for group, entries in surviving_files(characters, roots["world"], roots["session"], accounts).items():
+        for group, entries in surviving.items():
             for source, name in entries:
                 target = saved / group / name
                 target.parent.mkdir(parents=True, exist_ok=True)
