@@ -93,6 +93,18 @@ class TacticalCommandStateStoreTest {
         FilePlanetStockStore(path).use { assertEquals(stock, it.load()) }
     }
 
+    @Test fun recordsOfMoreThanAThousandUnitsAndCharactersReopen() {
+        val ids = (1..1500).toList()
+        val rows = ids.associateWith { 7 }
+        val command = TacticalCommandState(morale = rows, authority = rows, formations = rows, formationLeaders = rows,
+            ranks = rows, aiSwitches = rows, merits = ids.associateWith { 9L }, creditedMerits = ids.associateWith { 9L },
+            aiNextAt = ids.associateWith { 100L }, missions = ids.associateWith { TacticalMissionState(it, 1, 0, 1000, 100) })
+        val stock = PlanetStocks(1, 0, emptyMap(), tacticalCommands = command)
+        val path = directory.resolve("many-records")
+        FilePlanetStockStore(path).use { it.save(stock) }
+        FilePlanetStockStore(path).use { assertEquals(stock, it.load()) }
+    }
+
     @Test fun defaultDefenseAndItsLastCreditTimeSurviveWorldReload() {
         val command=state()
         val mission=command.missions.getValue(10001).copy(grid=2488,checkedAt=1540,defaultDefense=true)

@@ -123,6 +123,48 @@ class GameExchangeTest {
         assertEquals(1, gate.refused.get())
         game.close()
     }
+    @Test fun aSingleWorldThatCannotSaveExplainsEveryEntryRefusalAndMaintenanceIsNamedFirst() {
+        val world = object : GameAdmission {
+            override val generation = 1L
+            override val running = true
+            override var accepting = true
+            override fun join(account: String, character: CharacterMessages.Generate, connection: String, generation: Long):
+                CompletableFuture<Admission> = error("A world that cannot save must not be asked to join")
+            override fun disconnect(account: String, connection: String) = Unit
+        }
+        val gate = MaintenanceGate()
+        val tickets = SessionTickets()
+        fun open(purpose: SessionTickets.Purpose) = GameExchange(GameExchange.Role.SESSION, emptyMap(), tickets, "127.0.0.1", 47903,
+            Handshake(b, 2), admission = world, expectedGeneration = 1, maintenance = gate).also {
+            it.accept(0x34, initial); it.accept(0x36, confirm)
+            val token = tickets.issue("user", purpose, generation = if (purpose == SessionTickets.Purpose.GAME) 1 else null)
+            it.accept(0x30, encrypted(ByteBuffer.allocate(6).putShort(0x20).putInt(token.toInt()).array()))
+        }
+        fun GameExchange.ask(body: String, sequence: Long): ByteArray {
+            val reply = assertNotNull(accept(0x30, encrypted(hex(body), sequence)))
+            return Envelope.decode(LegacyBlowfish(b).decrypt(reply.copyOfRange(8, reply.size)), sequence - 1).second
+        }
+        val lobby = open(SessionTickets.Purpose.LOBBY)
+        lobby.ask("2000", 2)
+        assertEquals(1, lobby.ask("200500", 3)[7].toInt())
+        world.accepting = false
+        assertContentEquals(LobbyMessages.sessions(selectable = false), lobby.ask("200500", 4))
+        assertContentEquals(LobbyMessages.selectionFailed(LobbyMessages.SelectionFailure.UNAVAILABLE), lobby.ask("20090001", 5))
+        gate.setClosed(true)
+        assertContentEquals(LobbyMessages.selectionFailed(LobbyMessages.SelectionFailure.MAINTENANCE), lobby.ask("20090001", 6))
+        assertEquals(GameExchange.State.AUTHENTICATED, lobby.state)
+        lobby.close()
+        for ((closed, reason) in listOf(false to LoginMessages.SessionRejection.GENERIC, true to LoginMessages.SessionRejection.MAINTENANCE)) {
+            gate.setClosed(false); world.accepting = true
+            val game = open(SessionTickets.Purpose.GAME)
+            game.ask("0200", 2)
+            world.accepting = false; gate.setClosed(closed)
+            assertContentEquals(LoginMessages.sessionRejection(reason), game.ask("0205", 3))
+            assertEquals(GameExchange.State.REJECTED, game.state)
+            assertNull(game.takePendingJoin())
+            game.close()
+        }
+    }
     @Test fun anOpenSingleWorldLobbyStopsIssuingEntryTicketsDuringMaintenance() {
         val gate = MaintenanceGate()
         val tickets = SessionTickets()

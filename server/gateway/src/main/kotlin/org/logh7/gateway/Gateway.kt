@@ -373,6 +373,10 @@ class Gateway(private val captureDirectory: Path? = null, private val accounts: 
                                     }
                                     private fun sendNotification(ctx: ChannelHandlerContext, event: PresenceNotification) {
                                         if (exchange.accountRecovered()) { exchange.close(); ctx.close(); return }
+                                        if (SecureWriter.overflowed(ctx, exchange)) {
+                                            counters.notificationOverflow.incrementAndGet()
+                                            exchange.close(); ctx.close(); return
+                                        }
                                         try { exchange.notifyWorld(event.messages, event.tacticalGrid, event.tacticalBase)?.let { SecureWriter.write(ctx, exchange, it) } }
                                         catch (_: Exception) { try { exchange.close() } finally { ctx.close() } }
                                     }

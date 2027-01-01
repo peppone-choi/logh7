@@ -48,17 +48,19 @@ data class TacticalCommandState(val orders:List<TacticalQueuedCommand> = emptyLi
     companion object {
         internal const val MAX_GROUND_TARGETS=1000
         const val MAX_ENTRY_AUTHORITY=999_999
+        /** Rows keyed by a unit or a character outlive their battle, so a long session can hold far more than one battle's. */
+        const val MAX_ROWS=999_999
     }
-    init {require(orders.size<=1000 && listOf(morale.size,authority.size,formations.size,missions.size,proposals.size,air.size,ranks.size,merits.size).all {it<=1000} &&
+    init {require(orders.size<=1000 && listOf(morale.size,authority.size,formations.size,missions.size,proposals.size,air.size,ranks.size,merits.size).all {it<=MAX_ROWS} &&
         morale.all {(id,v)->id>0 && v in 0..100} && authority.all {(id,v)->id in 1..999999 && v>0} &&
         formations.all {(id,v)->id>0 && v in 0..7} && missions.all {(id,v)->id==v.character} && proposals.all {(id,v)->id==v.character} &&
         air.all {(id,v)->id==v.source} && fortresses.size<=350 && fortresses.keys.all {it in 1..65535} &&
         ranks.all {(id,v)->id>0 && v>=0} && merits.all {(id,v)->id>0 && v>=0} &&
         emergencySupplies.size<=350 && emergencySupplies.all {(id,country)->id in 1..65535 && country>0} &&
-        formationLeaders.size<=1000 && formationLeaders.all {(unit,leader)->unit>0 && leader>0} &&
-        aiSwitches.size<=1000 && aiSwitches.all {(id,v)->id>0 && v in 0..31} &&
-        creditedMerits.size<=1000 && creditedMerits.all {(id,v)->id>0 && v in 0..(merits[id] ?: 0)} &&
-        aiNextAt.size<=1000 && aiNextAt.all {(id,v)->id>0 && v in 0..0xffffffffL} &&
+        formationLeaders.size<=MAX_ROWS && formationLeaders.all {(unit,leader)->unit>0 && leader>0} &&
+        aiSwitches.size<=MAX_ROWS && aiSwitches.all {(id,v)->id>0 && v in 0..31} &&
+        creditedMerits.size<=MAX_ROWS && creditedMerits.all {(id,v)->id>0 && v in 0..(merits[id] ?: 0)} &&
+        aiNextAt.size<=MAX_ROWS && aiNextAt.all {(id,v)->id>0 && v in 0..0xffffffffL} &&
         fortressDamage.size<=350 && fortressDamage.all {(id,v)->id in 1..65535 && v in 1..FortressArmor.ARMOR} &&
         brokenPropulsion.size<=350 && brokenPropulsion.all {it in 1..65535} &&
         entryAuthority.size<=MAX_ENTRY_AUTHORITY && entryAuthority.all {(id,holder)->id in 1..MAX_ENTRY_AUTHORITY && holder>0} &&

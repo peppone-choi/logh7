@@ -58,6 +58,30 @@ class SecureWriterTest {
         return Fixture(h, exchange, held, channel, channel.pipeline().context(bridge))
     }
     private fun app() = LoginMessages.sessionMessage(0x0301, byteArrayOf())
+    @Test fun aPeerThatStopsReadingIsClosedAtTheUnsentByteLimitInsteadOfFillingTheHeap() {
+        val f = fixture()
+        // The socket accepts nothing, so every flushed batch stays in the real outbound buffer.
+        val blocked = object : EmbeddedChannel() { override fun doWrite(input: ChannelOutboundBuffer) = Unit }
+        val bridge = object : ChannelInboundHandlerAdapter() {}
+        blocked.pipeline().addLast(bridge)
+        val ctx = blocked.pipeline().context(bridge)
+        try {
+            val message = LoginMessages.sessionMessage(0x0301, ByteArray(30_000))
+            var sent = 0L
+            while (!SecureWriter.overflowed(ctx, f.exchange)) {
+                val batch = f.h.stageAll(List(8) { message }, 0)
+                sent += batch.bytes.size
+                SecureWriter.write(ctx, f.exchange, batch)
+                assertTrue(blocked.isActive)
+                assertTrue(sent < SecureWriter.MAX_UNSENT_BYTES + 1_000_000)
+            }
+            assertTrue(sent >= SecureWriter.MAX_UNSENT_BYTES)
+            SecureWriter.write(ctx, f.exchange, f.h.stageAll(listOf(app()), 0))
+            blocked.runPendingTasks()
+            assertFalse(blocked.isActive); assertEquals(GameExchange.State.CLOSED, f.exchange.state)
+            assertEquals(0, f.h.pendingBatches)
+        } finally { blocked.finishAndReleaseAll(); f.cleanup() }
+    }
     @Test fun rejectedGameJoinSendsLoginNgInsteadOfSuccessAndCloses() {
         var now = Instant.parse("2026-11-04T00:00:00Z")
         val clock = object : Clock() {

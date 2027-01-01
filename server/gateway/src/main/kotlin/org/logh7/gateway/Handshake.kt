@@ -17,6 +17,7 @@ class Handshake(key: ByteArray = ByteArray(16).also { SecureRandom().nextBytes(i
     private val newKey: () -> ByteArray = { ByteArray(16).also { SecureRandom().nextBytes(it) } },
     private val rekeyCipher: (ByteArray) -> LegacyBlowfish = { LegacyBlowfish(it) },
 ) {
+    internal companion object { const val MAX_PENDING_BATCHES = 1024 }
     enum class State { AWAITING_INITIAL_KEY, AWAITING_CONFIRMATION, ESTABLISHED, CLOSED }
     var state = State.AWAITING_INITIAL_KEY
         private set
@@ -90,7 +91,7 @@ class Handshake(key: ByteArray = ByteArray(16).also { SecureRandom().nextBytes(i
     internal fun stageAll(bodies: List<ByteArray>, clearHeader: Int? = null): OutboundBatch {
         check(state == State.ESTABLISHED)
         require(bodies.isNotEmpty()) { "Empty encrypted batch" }
-        check(stages.size < 1024) { "Too many pending encrypted writes" }
+        check(stages.size < MAX_PENDING_BATCHES) { "Too many pending encrypted writes" }
         var candidate = stages.values.lastOrNull()?.candidate ?: committed
         val output = java.io.ByteArrayOutputStream()
         for (body in bodies) {

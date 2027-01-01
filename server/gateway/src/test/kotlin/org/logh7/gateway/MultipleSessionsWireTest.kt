@@ -336,6 +336,11 @@ class MultipleSessionsWireTest {
                     alpha.await("Alpha storage failed") { alpha.engine.health() == EngineHealth.STORAGE_FAILED }
                     assertEquals(1, offered(client), "a world that cannot save is not offered")
                     refused(client, 1)
+                    assertTrue(alpha.gateway.maintenance.setClosed(true))
+                    client.send(byteArrayOf(0x20, 0x09, 0, 1))
+                    assertContentEquals(org.logh7.protocol.LobbyMessages.selectionFailed(
+                        org.logh7.protocol.LobbyMessages.SelectionFailure.MAINTENANCE), client.expect(0x200b))
+                    assertTrue(alpha.gateway.maintenance.setClosed(false))
                     selected(client, 2)
                 }
                 runBlocking { beta.engine.submit(WorldCommand.AdvanceTo(3_600_000)) }
