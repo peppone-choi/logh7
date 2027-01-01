@@ -58,8 +58,10 @@ class AppointmentRankWireTest {
     @Test fun aCandidateWithTheSameCardElsewhereIsHiddenAndCannotBeAppointed() =
         exercise(10, 10, false, duplicateCard = true)
 
+    @Test fun aRebelCandidateIsHiddenAndCannotBeAppointed() = exercise(10, 10, false, rebel = true)
+
     private fun exercise(profileTargetRank:Int,storedTargetRank:Int,accepted:Boolean,militaryRank:Int=0,
-        detained:Boolean=false,duplicateCard:Boolean=false) {
+        detained:Boolean=false,duplicateCard:Boolean=false,rebel:Boolean=false) {
         val properties=Properties()
         for(i in 0..1) {
             val person=CharacterMessages.Generate(4,10000L+i,2,0,0,"Pilot$i","Test",30,1,1,1,List(8){50},
@@ -72,6 +74,13 @@ class AppointmentRankWireTest {
         if (duplicateCard) {
             val other = state.stocks.bases.getValue(1050).copy(garrisonCommanderId = 10001)
             state.stocks = state.stocks.copy(bases = state.stocks.bases + (1050 to other))
+        }
+        if (rebel) {
+            val now = SessionRules.load().startSeconds
+            val plot = Plot(10001, CountryId(2), now, revolt = now + 1, bases = setOf(1050))
+            val seized = state.stocks.bases.getValue(1050).copy(camp = 1, governorId = 0)
+            state.stocks = state.stocks.copy(bases = state.stocks.bases + (1050 to seized),
+                social = state.stocks.social.copy(coup = CoupState(mapOf(plot.leader to plot))))
         }
         if (detained) {
             val now = SessionRules.load().startSeconds
