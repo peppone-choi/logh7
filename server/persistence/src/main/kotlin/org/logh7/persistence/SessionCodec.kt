@@ -7,7 +7,12 @@ import java.security.MessageDigest
 /** Explicit versioned binary format, bounded framing, no Java object deserialization. */
 internal object SessionCodec {
     const val MAX_FRAME = 8 * 1024 * 1024
-    private const val SCHEMA = 3
+    /** A checkpoint holds two states, each as large as a journal record may carry. */
+    const val MAX_CHECKPOINT_FRAME = 2 * MAX_FRAME
+    /** The highest readable schema; tools/ops/server_release.py reads this constant before a release switch. */
+    private const val SCHEMA = 4
+    /** Journal records and the first segment's checkpoint keep schema 3; only a checkpoint with [Checkpoint.baseSeq] needs 4. */
+    private const val RECORD_SCHEMA = 3
     fun digest(bytes: ByteArray): ByteArray = MessageDigest.getInstance("SHA-256").digest(bytes)
     fun fingerprint(rules: SessionRules): String = digest(output {
         writeLong(rules.speed); writeInt(rules.capacity); writeLong(rules.cpIntervalSeconds); writeInt(rules.baseYear)
@@ -17,8 +22,14 @@ internal object SessionCodec {
         writeLong(rules.strategyTickRealMillis); writeLong(rules.tacticsTickRealMillis); writeLong(rules.restartDelayRealMillis)
     }).joinToString("") { "%02x".format(it) }
 
-    data class Checkpoint(val cutSeq: Long, val genesis: DurableWorldState, val state: DurableWorldState, val schema: Int = SCHEMA)
-    data class Entry(val seq: Long, val action: SessionAction, val transition: SessionTransition, val schema: Int = SCHEMA)
+    /** [base] is the state after record [baseSeq]: replay starts there. Base 0 is the genesis state. */
+    data class Checkpoint(val cutSeq: Long, val base: DurableWorldState, val state: DurableWorldState,
+        val schema: Int = RECORD_SCHEMA, val baseSeq: Long = 0) {
+        init { require(baseSeq in 0..cutSeq && (schema == SCHEMA) == (baseSeq > 0)) { "Invalid checkpoint base" } }
+    }
+    fun checkpointAt(cutSeq: Long, base: DurableWorldState, state: DurableWorldState, baseSeq: Long) =
+        Checkpoint(cutSeq, base, state, if (baseSeq > 0) SCHEMA else RECORD_SCHEMA, baseSeq)
+    data class Entry(val seq: Long, val action: SessionAction, val transition: SessionTransition, val schema: Int = RECORD_SCHEMA)
     private fun DataOutputStream.header(fingerprint: String, seq: Long, schema: Int) {
         require(schema in 1..SCHEMA)
         writeInt(schema); writeUTF(fingerprint); writeLong(seq)
@@ -29,12 +40,14 @@ internal object SessionCodec {
         require(readUTF() == fingerprint) { "Session rules fingerprint mismatch" }
         return schema to readLong().also { require(it >= 0) }
     }
-    fun checkpoint(fingerprint: String, value: Checkpoint) = output {
-        header(fingerprint, value.cutSeq, value.schema); world(value.genesis, value.schema); world(value.state, value.schema)
+    fun checkpoint(fingerprint: String, value: Checkpoint) = output(MAX_CHECKPOINT_FRAME) {
+        header(fingerprint, value.cutSeq, value.schema); if (value.schema >= 4) writeLong(value.baseSeq)
+        world(value.base, value.schema); world(value.state, value.schema)
     }
     fun readCheckpoint(fingerprint: String, bytes: ByteArray) = input(bytes) {
         val (schema, seq) = header(fingerprint)
-        Checkpoint(seq, world(schema), world(schema), schema)
+        val baseSeq = if (schema >= 4) readLong() else 0
+        Checkpoint(seq, world(schema), world(schema), schema, baseSeq)
     }
     fun entry(fingerprint: String, value: Entry) = output {
         header(fingerprint, value.seq, value.schema); action(value.action, value.schema); world(value.transition.state, value.schema)
@@ -42,14 +55,14 @@ internal object SessionCodec {
         count(value.transition.events.size); value.transition.events.forEach { event(it, value.schema) }
     }
     fun readEntry(fingerprint: String, bytes: ByteArray) = input(bytes) {
-        val (schema, seq) = header(fingerprint); val action = action(schema); val state = world(schema)
+        val (schema, seq) = header(fingerprint); require(schema <= RECORD_SCHEMA) { "Unsupported journal record schema" }; val action = action(schema); val state = world(schema)
         val admission = optional { Admission.valueOf(readUTF()) }; val rejected = readBoolean()
         Entry(seq, action, SessionTransition(state, admission, List(count()) { event(schema) }, rejected), schema)
     }
-    fun worldBytes(value: DurableWorldState) = output { world(value, SCHEMA) }
-    private fun output(write: DataOutputStream.() -> Unit): ByteArray = ByteArrayOutputStream().also {
+    fun worldBytes(value: DurableWorldState) = output { world(value, RECORD_SCHEMA) }
+    private fun output(limit: Int = MAX_FRAME, write: DataOutputStream.() -> Unit): ByteArray = ByteArrayOutputStream().also {
         DataOutputStream(it).use(write)
-    }.toByteArray().also { require(it.size <= MAX_FRAME) }
+    }.toByteArray().also { require(it.size <= limit) { "Session data exceeds $limit bytes" } }
     private fun <T> input(bytes: ByteArray, read: DataInputStream.() -> T): T =
         DataInputStream(ByteArrayInputStream(bytes)).use { stream -> read(stream).also { require(stream.available() == 0) { "Trailing session data" } } }
     private fun DataInputStream.count() = readInt().also { require(it in 0..100_000) }

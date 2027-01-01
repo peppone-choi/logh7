@@ -39,7 +39,7 @@ class FilePlanetStockStore(private val path: Path, worldOwner: Path? = null) : P
     }
     override fun load(): PlanetStocks? {
         if (!Files.exists(path)) return null
-        require(Files.size(path) <= 4_000_000) { "Planet stock store is too large" }
+        require(Files.size(path) <= MAX_BYTES) { "Planet stock store is too large" }
         val lines = Files.readAllLines(path)
         val fields = lines.firstOrNull()?.split('\t').orEmpty()
         val expeditions = fields.firstOrNull()=="LOGH7-STOCK-59"
@@ -446,7 +446,7 @@ class FilePlanetStockStore(private val path: Path, worldOwner: Path? = null) : P
                 append('\n')
             }
         }.toByteArray(Charsets.UTF_8)
-        require(bytes.size <= 4_000_000) { "Planet stock store is too large" }
+        require(bytes.size <= MAX_BYTES) { "Planet stock store is too large" }
         val temporary = Files.createTempFile(path.toAbsolutePath().parent, ".planet-stock-", ".tmp")
         try {
             FileChannel.open(temporary, WRITE, TRUNCATE_EXISTING).use { target ->
@@ -481,6 +481,10 @@ class FilePlanetStockStore(private val path: Path, worldOwner: Path? = null) : P
             require(value=="$prefix$id") {"Non-canonical base owner"}
             if(prefix=="C:")Allegiance.Country(CountryId(id)) else Allegiance.Independent(id)
         }
+    }
+    internal companion object {
+        /** Read and write limit. */
+        const val MAX_BYTES = 32_000_000
     }
     override fun close() { try { if (lock.isValid) lock.release() } finally { channel.close() } }
 }

@@ -42,11 +42,11 @@ class SecureWriterTest {
         fun cleanup() { held.release(); channel.finishAndReleaseAll() }
     }
     private fun fixture(next: Long = 2, admission: GameAdmission? = null, characters: CharacterCreation = CharacterCreation(),
-        purpose: SessionTickets.Purpose = SessionTickets.Purpose.LOBBY): Fixture {
+        purpose: SessionTickets.Purpose = SessionTickets.Purpose.LOBBY, counters: GatewayCounters? = null): Fixture {
         val h = Handshake(b, next, { c })
         val tickets = SessionTickets()
         val exchange = GameExchange(GameExchange.Role.SESSION, emptyMap(), tickets, "127.0.0.1", 47903,
-            h, characters, admission = admission)
+            h, characters, admission = admission, counters = counters)
         exchange.accept(0x34, hex("35eb18155d09bbb52a8d5c7fcef57d7712d9f1f6a2bebede"))
         exchange.accept(0x36, hex("385c1e213879e5fc44d62157e541b061e556d88f3a5ae35b"))
         exchange.accept(0x30, encrypted(ByteBuffer.allocate(6).putShort(0x20).putInt(tickets.issue("user", purpose).toInt()).array()))
@@ -58,8 +58,19 @@ class SecureWriterTest {
         return Fixture(h, exchange, held, channel, channel.pipeline().context(bridge))
     }
     private fun app() = LoginMessages.sessionMessage(0x0301, byteArrayOf())
+    @Test fun aReplyRefusedAtThePendingBatchLimitCountsTheConnectionOnce() {
+        val counters = GatewayCounters()
+        val f = fixture(counters = counters)
+        try {
+            while (f.h.pendingBatches < Handshake.MAX_PENDING_BATCHES) f.h.stageAll(listOf(app()), 0)
+            assertEquals(0, counters.notificationOverflow.get())
+            repeat(2) { assertFails { f.h.stageAll(listOf(app()), 0) } }
+            assertEquals(1, counters.notificationOverflow.get())
+        } finally { f.cleanup() }
+    }
     @Test fun aPeerThatStopsReadingIsClosedAtTheUnsentByteLimitInsteadOfFillingTheHeap() {
-        val f = fixture()
+        val counters = GatewayCounters()
+        val f = fixture(counters = counters)
         // The socket accepts nothing, so every flushed batch stays in the real outbound buffer.
         val blocked = object : EmbeddedChannel() { override fun doWrite(input: ChannelOutboundBuffer) = Unit }
         val bridge = object : ChannelInboundHandlerAdapter() {}
@@ -76,7 +87,11 @@ class SecureWriterTest {
                 assertTrue(sent < SecureWriter.MAX_UNSENT_BYTES + 1_000_000)
             }
             assertTrue(sent >= SecureWriter.MAX_UNSENT_BYTES)
-            SecureWriter.write(ctx, f.exchange, f.h.stageAll(listOf(app()), 0))
+            assertEquals(0, counters.notificationOverflow.get())
+            // A reply or a refresh reaches the writer directly, without the notice path's own check.
+            val last = f.h.stageAll(listOf(app()), 0)
+            repeat(2) { SecureWriter.write(ctx, f.exchange, last) }
+            assertEquals(1, counters.notificationOverflow.get())
             blocked.runPendingTasks()
             assertFalse(blocked.isActive); assertEquals(GameExchange.State.CLOSED, f.exchange.state)
             assertEquals(0, f.h.pendingBatches)

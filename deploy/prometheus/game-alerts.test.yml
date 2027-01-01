@@ -286,6 +286,61 @@ tests:
               summary: 'LOGH7 client disconnected by a full notification queue'
               description: 'At least one client on game-server:47901 was disconnected in ten minutes because its pending world notifications passed 128 batches or 512 KiB, or its unsent output passed 1,024 batches or 4 MiB (slow link or a stalled request).'
 
+  - name: world files warn at 70% of the save limit and a growing journal after three hours
+    interval: 1m
+    input_series:
+      - series: 'logh7_planet_stock_file_bytes{job="game-server",instance="large:1"}'
+        values: '22500000x200'
+      - series: 'logh7_planet_stock_file_limit_bytes{job="game-server",instance="large:1"}'
+        values: '32000000x200'
+      - series: 'logh7_navigation_file_bytes{job="game-server",instance="large:1"}'
+        values: '22400000x20 22500000x180'
+      - series: 'logh7_navigation_file_limit_bytes{job="game-server",instance="large:1"}'
+        values: '32000000x200'
+      - series: 'logh7_planet_stock_file_bytes{job="game-server",instance="usual:1"}'
+        values: '2000000x200'
+      - series: 'logh7_planet_stock_file_limit_bytes{job="game-server",instance="usual:1"}'
+        values: '32000000x200'
+      - series: 'logh7_session_journal_bytes{job="game-server",instance="large:1"}'
+        values: '100663297x200'
+      - series: 'logh7_session_journal_limit_bytes{job="game-server",instance="large:1"}'
+        values: '100663296x200'
+      - series: 'logh7_session_journal_bytes{job="game-server",instance="usual:1"}'
+        values: '100663296x200'
+      - series: 'logh7_session_journal_limit_bytes{job="game-server",instance="usual:1"}'
+        values: '100663296x200'
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: LOGH7PlanetStockFileNearLimit
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: LOGH7PlanetStockFileNearLimit
+        exp_alerts:
+          - exp_labels: {job: game-server, instance: 'large:1', severity: warning}
+            exp_annotations:
+              summary: 'LOGH7 planet stock file near its save limit'
+              description: 'The planet stock file of the live world on large:1 is over 70% of the size the server can save. At 100% the world stops with a storage failure: move to a release with a higher limit before then.'
+      - eval_time: 20m
+        alertname: LOGH7NavigationFileNearLimit
+        exp_alerts: []
+      - eval_time: 40m
+        alertname: LOGH7NavigationFileNearLimit
+        exp_alerts:
+          - exp_labels: {job: game-server, instance: 'large:1', severity: warning}
+            exp_annotations:
+              summary: 'LOGH7 navigation file near its save limit'
+              description: 'The navigation file of the live world on large:1 is over 70% of the size the server can save. At 100% the world stops with a storage failure: move to a release with a higher limit before then.'
+      - eval_time: 179m
+        alertname: LOGH7SessionJournalLarge
+        exp_alerts: []
+      - eval_time: 180m
+        alertname: LOGH7SessionJournalLarge
+        exp_alerts:
+          - exp_labels: {job: game-server, instance: 'large:1', severity: warning}
+            exp_annotations:
+              summary: 'LOGH7 session journal is not being trimmed'
+              description: 'The session journal on large:1 has been larger than three segments for three hours, so old segments are not being deleted. Check the files named session.journal.* and whether another program holds them open.'
+
   - name: launcher patch failures are added up across the stages
     interval: 1m
     input_series:

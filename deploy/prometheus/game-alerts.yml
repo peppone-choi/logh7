@@ -154,6 +154,32 @@ groups:
         annotations:
           summary: 'LOGH7 operator audit log over 1 GiB'
           description: 'The operator audit log on {{ $labels.instance }} is over 1 GiB; archive it off the server and start a new file.'
+      # World file sizes (StorageSizes). The server refuses to save past the limit, which halts the world.
+      - alert: LOGH7PlanetStockFileNearLimit
+        expr: logh7_planet_stock_file_bytes / logh7_planet_stock_file_limit_bytes > 0.7
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'LOGH7 planet stock file near its save limit'
+          description: 'The planet stock file of the live world on {{ $labels.instance }} is over 70% of the size the server can save. At 100% the world stops with a storage failure: move to a release with a higher limit before then.'
+      - alert: LOGH7NavigationFileNearLimit
+        expr: logh7_navigation_file_bytes / logh7_navigation_file_limit_bytes > 0.7
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'LOGH7 navigation file near its save limit'
+          description: 'The navigation file of the live world on {{ $labels.instance }} is over 70% of the size the server can save. At 100% the world stops with a storage failure: move to a release with a higher limit before then.'
+      # An older single journal is deleted at the second segment switch, within about two and a half hours.
+      - alert: LOGH7SessionJournalLarge
+        expr: logh7_session_journal_bytes > logh7_session_journal_limit_bytes
+        for: 3h
+        labels:
+          severity: warning
+        annotations:
+          summary: 'LOGH7 session journal is not being trimmed'
+          description: 'The session journal on {{ $labels.instance }} has been larger than three segments for three hours, so old segments are not being deleted. Check the files named session.journal.* and whether another program holds them open.'
       # A client fell so far behind that its pending world notifications overflowed and it was disconnected.
       - alert: LOGH7NotificationOverflow
         expr: increase(logh7_notification_overflow_total[10m]) > 0

@@ -933,6 +933,12 @@ class GameExchange(
         close(); throw failure
     }
     internal val pendingBatches: Int get() = handshake.pendingBatches
+    private var overflowCounted = false
+    init { handshake.onPendingLimit = ::countOverflow }
+    /** Counts this connection once when it is closed for unsent output, whichever path found the limit. Event loop only. */
+    internal fun countOverflow() {
+        if (!overflowCounted) { overflowCounted = true; counters?.notificationOverflow?.incrementAndGet() }
+    }
     internal fun finishJoinOutbound(result: Admission): OutboundBatch? = prepared { finishJoinCore(result) }
     internal fun acceptOutbound(type: Int, data: ByteArray): OutboundBatch? = prepared { acceptCore(type, data) }
     private fun finishJoinCore(result: Admission): OutboundBatch? {
