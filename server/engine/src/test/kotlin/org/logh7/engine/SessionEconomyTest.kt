@@ -96,7 +96,10 @@ class SessionEconomyTest {
             println(report)
             // evidence:guess — our own rule: automatic recruiting stops at 30,000 adults, so outposts keep producing.
             assertTrue(outposts.all { people(it).adults >= 30_000 }, report)
-            if (day == sessionDays) assertTrue(outposts.sumOf { it.supplies.toLong() } > 100_000_000, report)
+            // planet-economy.md reports these numbers; update both together.
+            if (day == sessionDays) assertEquals(listOf(134_148_300L, 23_190L, 152_392L), listOf(outposts.sumOf { it.supplies.toLong() },
+                now.bases.values.sumOf { it.units.ships.values.sum().toLong() },
+                now.bases.values.sumOf { it.units.troops.values.sum().toLong() }), report)
             assertEquals(day, now.producedDays, report)
             for (stock in now.bases.values) {
                 val base = galaxy.conditions.getValue(stock.baseId)
