@@ -211,7 +211,8 @@ internal object TacticalCombat {
                 damaged=survivor.unavailable)
         } else {
             val (victimAccount,defender)=checkNotNull(victim.personal)
-            val hull=checkNotNull(defender.hull).settle(seconds,defender.energy ?: TacticalEnergy.ZERO)
+            // Another hit or order in this settlement may already have advanced the hull past an overdue strike.
+            val hull=checkNotNull(defender.hull).let {it.settle(maxOf(seconds,it.at),defender.energy ?: TacticalEnergy.ZERO)}
             val pose=victimPose ?: defender.motion?.pose(seconds,defender.posture,galaxy,stocks) ?:
                 TacticalDeployment.initial(defender.unitId,defender.grid,players.values,inventory,galaxy)
             val angle=kotlin.math.atan2(origin.position.x-pose.position.x,origin.position.y-pose.position.y)-pose.direction

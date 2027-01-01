@@ -563,6 +563,27 @@ class TacticalCombatTest {
         assertEquals(10000,nav.snapshot(1).getValue("pilot").supplies)
     }
 
+    @Test fun anOverdueShotStillHitsAFlagshipAlreadySettledToALaterSecond() {
+        val at=now+180
+        val s=state()
+        val point=TacticalPoint(180f,-95f)
+        val shooter=s.players.getValue("pilot").copy(charge=TacticalCharge(now,24000,24000))
+        // Another hit or an offline decision in the same settlement leaves the hull at the settlement's own second.
+        val victim=shooter.copy(characterId=10001,country=Power.EMPIRE.country,shipStyle=ShipStyleId.fromLegacy(Power.EMPIRE),
+            charge=null,hull=FlagshipHull(0,at),
+            motion=TacticalMotion(2488,now,TacticalPose(point,Math.PI.toFloat()),0f,0f,listOf(point)))
+        s.players=mapOf("pilot" to shooter,"victim" to victim)
+        val nav=Navigation(galaxy,s.nav,NavigationPolicy());val p=production(s)
+        val shot=request.copy(tacticalShoot=TacticalShoot(listOf(1010000),TacticalWeapon.GUN.wire,1,victim.unitId))
+        assertNotNull(TacticalCombat.accept(shot,session,galaxy,nav,p.snapshot(1)!!,s.commit,24).player)
+        val hit=TacticalCombat.settle(session.copy(gameMillis=at*1000),galaxy,nav,p,s.commit).single().hit
+        assertEquals(now+120,hit.seconds)
+        val hull=checkNotNull(s.players.getValue("victim").hull)
+        assertEquals(at,hull.at)
+        assertNotEquals(victim.hull,hull,"the strike still lands")
+        assertNull(s.players.getValue("pilot").fire!!.pending)
+    }
+
     @Test fun lateSettlementUsesTheScheduledFlagshipShotPoseAndShieldFace() {
         val firesAt=now+120
         for(inRangeAtDeadline in listOf(true,false)) {
