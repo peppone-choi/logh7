@@ -24,7 +24,7 @@ internal object TacticalCommandStateCodec {
         if(version>=2)readInt().also {require(it in -1..4999)}.takeIf {it>=0} else null,
         version>=5 && readBoolean())
     private fun DataOutputStream.map(values:Map<Int,Int>) {writeInt(values.size);values.toSortedMap().forEach {(k,v)->writeInt(k);writeInt(v)}}
-    private fun DataInputStream.map(max:Int=1000):Map<Int,Int> {
+    private fun DataInputStream.map(max:Int=TacticalCommandState.MAX_ROWS):Map<Int,Int> {
         val result=linkedMapOf<Int,Int>();repeat(count(max)){require(result.put(readInt(),readInt())==null)};return result
     }
     fun encode(s:TacticalCommandState):String {
@@ -62,24 +62,24 @@ internal object TacticalCommandStateCodec {
             val orders=List(count(1000)){TacticalQueuedCommand(readInt(),readInt(),readLong(),readLong(),command())}
             val morale=map();val authority=map();val formations=map()
             fun readMissions():Map<Int,TacticalMissionState> {
-                val result=linkedMapOf<Int,TacticalMissionState>();repeat(count(1000)){val m=mission(version);require(result.put(m.character,m)==null)};return result
+                val result=linkedMapOf<Int,TacticalMissionState>();repeat(count(TacticalCommandState.MAX_ROWS)){val m=mission(version);require(result.put(m.character,m)==null)};return result
             }
             val missions=readMissions();val proposals=readMissions()
             val air=linkedMapOf<Int,TacticalAirWing>()
-            repeat(count(1000)) {
+            repeat(count(TacticalCommandState.MAX_ROWS)) {
                 val w=TacticalAirWing(readInt(),readInt(),readInt(),readInt(),readInt(),readLong(),if(readBoolean())readFloat() else null)
                 require(air.put(w.source,w)==null)
             }
             val fortresses=linkedMapOf<Int,TacticalFortressMotion>()
             repeat(count(350)){val id=readInt();val m=TacticalFortressMotion(readInt(),TacticalMotionCodec.decode(readUTF()),readLong());require(fortresses.put(id,m)==null)}
             val ranks=map();val merits=linkedMapOf<Int,Long>()
-            repeat(count(1000)){require(merits.put(readInt(),readLong())==null)}
+            repeat(count(TacticalCommandState.MAX_ROWS)){require(merits.put(readInt(),readLong())==null)}
             val emergency=map();val leaders=map()
             val ai=if(version>=2)map() else emptyMap()
             val credits=linkedMapOf<Int,Long>()
-            if(version>=2)repeat(count(1000)){require(credits.put(readInt(),readLong())==null)}
+            if(version>=2)repeat(count(TacticalCommandState.MAX_ROWS)){require(credits.put(readInt(),readLong())==null)}
             val aiNextAt=linkedMapOf<Int,Long>()
-            if(version>=2)repeat(count(1000)){require(aiNextAt.put(readInt(),readLong())==null)}
+            if(version>=2)repeat(count(TacticalCommandState.MAX_ROWS)){require(aiNextAt.put(readInt(),readLong())==null)}
             val damage=if(version>=3)map() else emptyMap()
             val broken=if(version>=3)ints(350).also {require(it==it.distinct().sorted())}.toSet() else emptySet()
             val targets=if(version>=4)map() else emptyMap()
