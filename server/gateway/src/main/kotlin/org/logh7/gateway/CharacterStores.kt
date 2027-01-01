@@ -13,19 +13,15 @@ class CharacterStores(private val file: Path?,sharedFame:FameLedger?=null,
     private val worldSnapshot: () -> WorldSnapshot? = { null }) {
     /** U-27: account fame carried across generations. */
     val fame = sharedFame ?: FameLedger(file?.resolveSibling("${file.fileName}.fame"))
-    private var cached: Pair<Long, CharacterCreation>? = null
-    private val memory = mutableMapOf<Long,CharacterCreation>()
+    private val recent = mutableMapOf<Long,CharacterCreation>()
     private fun path(generation: Long) = if (generation == 1L) file else file?.resolveSibling("${file.fileName}.session-$generation")
     @Synchronized fun get(generation: Long): CharacterCreation {
         require(generation > 0)
-        if(file==null) {
-            // Keep the two latest generations across rollover; late lookups cannot evict either.
-            val oldest=maxOf(generation,memory.keys.maxOrNull() ?: generation)-1
-            memory.keys.removeAll {it<oldest}
-            return if(generation<oldest)open(generation) else memory.getOrPut(generation) {open(generation)}
-        }
-        cached?.takeIf { it.first == generation }?.let { return it.second }
-        return open(generation).also { cached = generation to it }
+        // Keep the two latest generations across rollover; late lookups cannot evict either. Connections hold their
+        // store, so reopening one would let two copies of a file award the same original.
+        val oldest=maxOf(generation,recent.keys.maxOrNull() ?: generation)-1
+        recent.keys.removeAll {it<oldest}
+        return if(generation<oldest)open(generation) else recent.getOrPut(generation) {open(generation)}
     }
     private fun worldCharacterIds(generation: Long): Sequence<Int> {
         val snapshot = worldSnapshot()?.takeIf { it.session?.generation == generation }
@@ -50,11 +46,13 @@ class CharacterStores(private val file: Path?,sharedFame:FameLedger?=null,
             worldSnapshot()?.session?.let { it.generation == generation && it.ended == null } ?: true
         },
         replacementCountryAllowed = { account, country ->
-            val world = worldSnapshot()
-            val session = world?.session
-            val stocks = world?.planetStocks
-            session?.generation != generation || stocks?.generation != generation ||
-                account !in stocks.deletedCharacters || country == session.participantCountries[account]
+            // Admission keeps a participant's country after its character died or was deleted.
+            val session = worldSnapshot()?.session
+            session?.generation != generation || account !in session.participantCountries ||
+                country == session.participantCountries[account]
+        },
+        countryEliminated = { country ->
+            worldSnapshot()?.session?.let { it.generation == generation && country in it.eliminated } == true
         })
     /** U-27 carry-over (W p.11): writes this generation's qualifying characters into the next generation's store. */
     @Synchronized fun carryOver(snapshot: WorldSnapshot, countries: CountryCatalog = CountryCatalogLoader.current()): List<String> {
@@ -64,9 +62,7 @@ class CharacterStores(private val file: Path?,sharedFame:FameLedger?=null,
         val profiles=WorldCharacters.profiles(current.profiles(),snapshot)
         val carried = CharacterCarryOver.select(snapshot, profiles.filterValues {it.character.generated}.mapValues {it.value.character})
         if (carried.isEmpty()) return emptyList()
-        val nextGeneration=generation+1
-        val next=if(file==null)get(nextGeneration)
-            else cached?.takeIf {it.first==nextGeneration}?.second ?: open(nextGeneration)
+        val next=get(generation+1)
         return carried.filter { (account, data) ->
             val profile=profiles.getValue(account)
             val kind=org.logh7.engine.Flagships.forType(profile.shipStyle.nativePower,data.shipType).kind

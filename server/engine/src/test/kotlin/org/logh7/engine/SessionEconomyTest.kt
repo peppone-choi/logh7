@@ -87,19 +87,19 @@ class SessionEconomyTest {
             val now = production.settle(1, start + day * 86_400)
             val (inhabited, outposts) = now.bases.values.partition { galaxy.conditions.getValue(it.baseId).habitability != 0 }
             fun people(stock: PlanetStock) = assertNotNull(stock.economy)
-            val report = "day $day: outposts without adults ${outposts.count { people(it).adults < 1000 }}/${outposts.size}, " +
+            val report = "day $day: outposts at the recruiting floor ${outposts.count { people(it).adults < 31_000 }}/${outposts.size}, " +
                 "supplies inhabited ${inhabited.sumOf { it.supplies.toLong() }} outposts ${outposts.sumOf { it.supplies.toLong() }} " +
                 "min ${now.bases.values.minOf { it.supplies }}, mineral min ${now.bases.values.minOf { it.mineral }}, " +
                 "ships ${now.bases.values.sumOf { it.units.ships.values.sum() }} troops ${now.bases.values.sumOf { it.units.troops.values.sum() }}, " +
                 "population ${now.bases.values.sumOf { people(it).population.toLong() }}, national ${now.nationalTreasuries}, " +
                 "local max ${now.bases.values.maxOf { it.treasury }}, capital food ${capitals.map { now.bases.getValue(it).food }}"
             println(report)
-            // evidence:guess — automatic recruiting empties most outposts by day 75; planet-economy.md reports these counts.
-            when (day) {
-                75L -> 154
-                sessionDays -> 158
-                else -> null
-            }?.let { drained -> assertEquals(drained, outposts.count { people(it).adults < 1000 }, report) }
+            // evidence:guess — our own rule: automatic recruiting stops at 30,000 adults, so outposts keep producing.
+            assertTrue(outposts.all { people(it).adults >= 30_000 }, report)
+            // planet-economy.md reports these numbers; update both together.
+            if (day == sessionDays) assertEquals(listOf(134_148_300L, 23_190L, 152_392L), listOf(outposts.sumOf { it.supplies.toLong() },
+                now.bases.values.sumOf { it.units.ships.values.sum().toLong() },
+                now.bases.values.sumOf { it.units.troops.values.sum().toLong() }), report)
             assertEquals(day, now.producedDays, report)
             for (stock in now.bases.values) {
                 val base = galaxy.conditions.getValue(stock.baseId)
