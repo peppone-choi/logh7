@@ -142,6 +142,23 @@ class CharacterCreationCountryTest {
         assertEquals(before,CharacterCreation().candidates("hero",selection).single().character)
     }
 
+    @Test fun aReplacementInAnAddedCountryIsJudgedByThatCountryInTheListAndTheLottery() {
+        val file = dir.resolve("replacement.properties")
+        val start = Clock.fixed(Instant.ofEpochMilli(1000), ZoneOffset.UTC)
+        val selection = s42.copy(creationPower = 2)
+        fun open(clock: Clock, eliminated: Set<CountryId> = emptySet()) = CharacterCreation(file, clock = clock, lotteryWindowMillis = 10,
+            replacementCountryAllowed = { account, country -> account != "fallen" || country == CountryId(42) },
+            countryEliminated = { it in eliminated })
+        val store = open(start)
+        assertTrue(store.candidates("fallen", selection.copy(country = CountryId(44))).isEmpty())
+        assertTrue(store.candidates("fallen").isEmpty(), "the hero's native side is another country")
+        assertTrue(open(start, setOf(CountryId(42))).candidates("fallen", selection).isEmpty(), "nobody can enter a defeated country")
+        assertEquals(listOf(1001L), store.candidates("fallen", selection).map { it.character.id })
+        store.apply("fallen", listOf(1001L), selection)
+        val won = open(Clock.offset(start, Duration.ofMillis(20))).profiles().getValue("fallen")
+        assertEquals(CountryId(42) to 1001L, won.country to won.character.id)
+    }
+
     @Test fun countryRosterKeepsAnAcceptedEntryAfterTransferAndRestart() {
         val file=dir.resolve("country-originals.properties")
         val definitions=CharacterCreation.originalDefinitions()
