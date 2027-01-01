@@ -1,7 +1,6 @@
 import { publicPortalOrigin } from "../portal-config";
 
 const formType = "application/x-www-form-urlencoded";
-const limit = 512;
 
 function reply(body: string, status: number) {
   const headers = new Headers({ "Cache-Control": "no-store" });
@@ -11,8 +10,9 @@ function reply(body: string, status: number) {
 
 export async function portalRequest(
   request: Request,
-  path: "/register" | "/password" | "/recovery-code" | "/password-reset",
+  path: "/register" | "/password" | "/recovery-code" | "/password-reset" | "/inquiry",
   results: Record<number, readonly string[] | RegExp>,
+  limit = 512,
 ) {
   const host = request.headers.get("host") ?? "";
   const origin = request.headers.get("origin");

@@ -358,6 +358,61 @@ class OpsApiTest {
         assertEquals(1, audited.count { it["details"] == "pilot start mute 60m spam" })
     }
 
+    @Test fun inquiriesAreEscapedNeedAnOperatorLoginAndAreAuditedByNumberOnly() {
+        val stored = Collections.synchronizedList(mutableListOf(
+            PlayerInquiryAdmin.Inquiry(7, 1_793_000_000L, "pilot", PlayerInquiryAdmin.Category.REPORT,
+                "</pre><script>alert(1)</script>&\"", "<img src=x onerror=alert(2)>", "good<1>", connected = true)))
+        val control = object : PlayerInquiryAdmin {
+            override fun inquiries() = synchronized(stored) { stored.toList() }
+            override fun complete(id: Long) = synchronized(stored) {
+                val index = stored.indexOfFirst { it.id == id && it.completedAt == null }
+                if (index >= 0) stored[index] = stored[index].copy(completedAt = 1_793_000_060L)
+                index >= 0
+            }
+        }
+        val port = ServerSocket(0, 0, InetAddress.getByName("127.0.0.1")).use { it.localPort }
+        val token = "synthetic-ops-token"
+        HttpClient.newHttpClient().use { client ->
+            fun send(path: String, body: String? = null, authenticated: Boolean = true, origin: String = "http://127.0.0.1:$port"): HttpResponse<String> {
+                val builder = HttpRequest.newBuilder(URI("http://127.0.0.1:$port$path")).timeout(Duration.ofSeconds(10))
+                if (authenticated) builder.header("Authorization", "Bearer $token")
+                if (body != null) builder.header("Origin", origin).header("Content-Type", "application/x-www-form-urlencoded")
+                    .POST(HttpRequest.BodyPublishers.ofString("operator=op1&$body"))
+                return client.send(builder.build(), HttpResponse.BodyHandlers.ofString())
+            }
+            val complete = "/admin/inquiry/complete"
+            OpsAudit.open(file, clock).use { audit ->
+                startOpsApi(Sink(), snapshots, port, audit, token = token, playerInquiries = control).use {
+                    assertEquals(401, send("/admin", authenticated = false).statusCode())
+                    assertEquals(401, send(complete, "inquiry=7", authenticated = false).statusCode())
+                    assertEquals(403, send(complete, "inquiry=7", origin = "https://other.test").statusCode())
+                    assertTrue("logh7_player_inquiries_open 1" in send("/metrics").body())
+                    val page = send("/admin").body()
+                    assertTrue("7번 · 신고 · pilot" in page && "게임 접속 중" in page && "good&lt;1&gt;" in page)
+                    assertTrue("&lt;/pre&gt;&lt;script&gt;alert(1)&lt;/script&gt;&amp;&quot;" in page)
+                    assertTrue("&lt;img src=x onerror=alert(2)&gt;" in page)
+                    assertFalse("<script" in page || "<img" in page)
+                    assertEquals(400, send(complete, "inquiry=%3Cb%3E").statusCode())
+                    assertEquals(404, send(complete, "inquiry=8").statusCode())
+                    assertEquals(200, send(complete, "inquiry=7").statusCode())
+                    assertEquals(404, send(complete, "inquiry=7").statusCode())
+                    assertTrue("logh7_player_inquiries_open 0" in send("/metrics").body())
+                    assertTrue("미처리 0건" in send("/admin").body())
+                }
+                // Without an operator login neither the texts nor the button are offered.
+                startOpsApi(Sink(), snapshots, port, audit, playerInquiries = control).use {
+                    assertFalse("플레이어 문의" in send("/admin", authenticated = false).body())
+                    assertEquals(503, send(complete, "inquiry=7", authenticated = false).statusCode())
+                }
+            }
+        }
+        val audited = rows()
+        assertEquals(listOf("INVALID", "NOT_FOUND", "CHANGED", "NOT_FOUND"), audited.mapNotNull { it["outcome"] })
+        assertEquals(listOf("invalid", "complete 8", "complete 7", "complete 7"), audited.mapNotNull { it["details"] })
+        assertTrue(audited.all { it["action"] == "PLAYER_INQUIRY" })
+        assertFalse("alert" in Files.readString(file))
+    }
+
     @Test fun backupRoutesAreAuditedAndReportTheLastSuccess() {
         var taken = 0
         val backups = object : StateBackups {
