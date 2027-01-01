@@ -42,7 +42,7 @@ class AccountSanctionsTest {
         assertTrue(AccountSanctions(file) { time }.active(Kind.MUTE).isEmpty())
         for (minutes in listOf(0L, -1L, AccountSanctions.MAX_MINUTES + 1))
             assertFailsWith<IllegalArgumentException> { sanctions.start(Kind.MUTE, "pilot", minutes) }
-        for (broken in listOf("", "mute.pilot=5\n", "@count=2\nmute.pilot=5\n", "@count=1\nmute.pilot=soon\n",
+        for (broken in listOf("", "mute.pilot=5\n", "@count=2\nmute.pilot=5\n", "@count=1\nmute.pilot=17930", "@count=1\nmute.pilot=soon\n",
             "@count=1\nban.pilot=5\n", "@count=1\nmute=5\n", "@count=1\nmute.pilot=\\u00zz\n")) {
             Files.writeString(file, broken)
             assertFailsWith<IOException>(broken) { AccountSanctions(file) }
