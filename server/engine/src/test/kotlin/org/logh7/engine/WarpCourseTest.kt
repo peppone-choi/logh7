@@ -121,4 +121,23 @@ class WarpCourseTest {
         assertEquals(NavigationRejection.RANGE, Navigation(galaxy, store, NavigationPolicy())
             .apply(request.copy(destination = 2891), start).rejection)
     }
+
+    @Test fun aReservedWarpRechecksWhoOwnsTheDestinationSystemOnArrival() {
+        val target=Galaxy(galaxy.systems+GalaxySystem(6,2588,4,"Target",2),
+            listOf(GalaxyBase(1000,2588,80,0,"Target",0,20f,86400,0,0f,2f)),galaxy.starts)
+        fun owned(owner:Allegiance)=PlanetStocks(start.generation,0,mapOf(1000 to PlanetStock(1000,owner,0,0,0,0)))
+        val friendly=owned(Allegiance.Country(Power.EMPIRE.country))
+        for((owner,allowed) in listOf(Allegiance.Country(Power.ALLIANCE.country) to false,Allegiance.Neutral to true)) {
+            val store=Store()
+            val pending=Navigation(target,store,NavigationPolicy()).apply(request.copy(destination=2588),start,friendly).player!!
+            assertEquals(2588,pending.warpTarget)
+            val result=Navigation(target,store,NavigationPolicy()).apply(request,later(1),owned(owner))
+            val player=result.player!!
+            assertTrue(result.completedWarp);assertNull(player.warpTarget);assertEquals(pending.mcp,player.mcp)
+            assertEquals(if(allowed)null else NavigationRejection.GRID,result.warpCancellation)
+            assertEquals(if(allowed)2588 else 2487,player.grid)
+            assertEquals(if(allowed)858 else 1000,player.cruise)
+            assertEquals(if(allowed)1L else 0L,player.moves)
+        }
+    }
 }
