@@ -178,6 +178,52 @@ class TransportActionsWireTest {
         }
     }
 
+    @Test fun carrierLostWithItsCapturedPortLeavesNoCargoAfterReopenAndReconnect() {
+        val state=State()
+        val fleet=state.stocks.outfits.getValue(200)
+        val waiting=TransportPackage(2,CountryId(2),1050,1049,100)
+        val aboard=TransportPackage(3,CountryId(2),1049,1050,700,carrier=200,carrierBoats=TransportActions.boats(fleet))
+        val attackers=ActiveGroundUnits(listOf(ActiveGroundUnit(2,UnitStack(4),base=1050)))
+        val defenders=ActiveGroundUnits(listOf(ActiveGroundUnit(3,UnitStack(0),base=1050,strength=1)))
+        state.stocks=state.stocks.copy(deploymentInitialized=true,nextShipId=4,
+            outfits=mapOf(200 to fleet.copy(position=OutfitPosition(2487,1050)),202 to OutfitStock(202,3,OutfitKind.GROUND,1050,302,
+                units=UnitInventory(troops=attackers.quantities()),activeGround=attackers),
+                201 to OutfitStock(201,2,OutfitKind.GROUND,1050,301,units=UnitInventory(troops=defenders.quantities()),activeGround=defenders)),
+            warehouses=state.stocks.warehouses+mapOf(301 to OutfitWarehouse(301,2,OutfitKind.PATROL,1050),
+                302 to OutfitWarehouse(302,3,OutfitKind.PATROL,1050)),
+            strategic=StrategicState(transports=listOf(waiting,aboard),lastTransportId=3))
+        fun withClient(name:String,body:(LoadFixture,SyntheticClient)->Unit)=LoadFixture(directory.resolve(name),1,LoadMetrics(),galaxy,
+            ticking=false,navigationStore=state.navigation,stockStore=state.inventory,worldStateCommitter=state).use {fixture->
+            val client=fixture.join(fixture.account(0),true,false).client
+            client.send(SyntheticClient.opcode(0x0f00));next(client,0x0f01)
+            body(fixture,client)
+        }
+        fun assertLost(client:SyntheticClient) {
+            assertTrue(listed(client,65).isEmpty());assertTrue(listed(client,29).isEmpty())
+            val before=state.stocks
+            action(client,65,3,StrategyActionRejection.LOCATION.ordinal+1,intent=2)
+            action(client,29,2,StrategyActionRejection.TARGET.ordinal+1)
+            assertEquals(1000,state.players.getValue("load-000").mcp);assertEquals(before,state.stocks)
+            assertTrue(state.stocks.strategic.transports.isEmpty());assertEquals(3,state.stocks.strategic.lastTransportId)
+            assertEquals(5000,state.stocks.bases.getValue(1049).supplies)
+            assertEquals(200,state.stocks.bases.getValue(1050).supplies,"the occupier gains the waiting package, never the sunk cargo")
+        }
+        withClient("port-lost") {fixture,client->
+            assertEquals(listOf(2,3),listed(client,65))
+            runBlocking {
+                fixture.engine.submit(WorldCommand.AdvanceTo(5_000))
+                fixture.await("port captured") {state.stocks.bases.getValue(1050).country==Power.ALLIANCE.country}
+            }
+            assertEquals(Power.ALLIANCE.country,state.stocks.bases.getValue(1050).country)
+            assertEquals(0,TransportActions.boats(state.stocks.outfits.getValue(200)))
+            assertLost(client)
+        }
+        val root=directory.resolve("port-lost-world")
+        FileWorldStateStore(root).use {it.saveWorld(state.players,state.stocks)}
+        FileWorldStateStore(root).use {state.players=it.loadNavigation();state.stocks=checkNotNull(it.loadStocks())}
+        withClient("port-lost-reopen") {_,client->assertLost(client)}
+    }
+
     @Test fun cancelDirectoryFollowsTheSourceCampAndKeepsCargoUntilControlReturns() {
         val state = State()
         val source = state.stocks.bases.getValue(1050)

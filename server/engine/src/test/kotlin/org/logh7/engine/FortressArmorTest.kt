@@ -142,6 +142,32 @@ class FortressArmorTest {
         assertEquals(listOf(10001),sunk.map {it.characterId});assertNotEquals(1002,players.getValue("a").baseId)
         assertEquals(enemy,players.getValue("e"))
     }
+    @Test fun aBreachedFortressRemovesOnlyTheStationedCarriersCargoInTheSameSave() {
+        val session=SessionSimulation(SessionRules.load()).exportState()
+        val home=GalaxyBase(1004,2490,60,0,"Home",0,28f,86400,0,0f,2f)
+        val galaxy=Galaxy(listOf(GalaxySystem(3,2487,4,"Here",3),GalaxySystem(4,2490,4,"Home",3)),listOf(fixed,home),Power.entries.associateWith {2487})
+        fun carrier(id:Int,mode:TacticalShipMode):OutfitStock {
+            val ships=ActiveShipUnits(listOf(ActiveShipUnit(id,UnitStack(64),posture=TacticalPosture(2487,mode,1002))))
+            return OutfitStock(id,3,OutfitKind.TRANSPORT,1002,100+id,units=UnitInventory(ships.quantities()),activeShips=ships)
+        }
+        val lost=TransportPackage(1,CountryId(3),1004,1002,500,carrier=2,carrierBoats=300)
+        val kept=lost.copy(id=2,carrier=3)
+        val waiting=TransportPackage(3,CountryId(3),1002,1004,70)
+        val before=FortressArmor.strike(fixed,PlanetStocks(1,0,listOf(fixed,home).associate {it.id to PlanetStock(it.id,3,0,0,0,0)},
+            listOf(carrier(2,TacticalShipMode.STATIONED),carrier(3,TacticalShipMode.ANCHORED)).associateBy {it.id},
+            listOf(2,3).associate {100+it to OutfitWarehouse(100+it,3,OutfitKind.TRANSPORT,1002,it)},
+            deploymentInitialized=true,nextShipId=4,strategic=StrategicState(transports=listOf(lost,kept,waiting))),20)
+        val production=PlanetProduction(galaxy,object:PlanetStockStore {
+            override fun load()=before
+            override fun save(stocks:PlanetStocks)=error("expected a world save")
+        },session.gameMillis/1000,PlanetProductionPolicy())
+        var saved:PlanetStocks?=null
+        TacticalCombat.settle(session,galaxy,Navigation(galaxy,null,NavigationPolicy()),production,WorldStateCommitter {_,stocks->saved=stocks})
+        val after=assertNotNull(saved)
+        assertEquals(0,after.outfits.getValue(2).activeShips!!.values.single().boats)
+        assertEquals(listOf(kept,waiting),after.strategic.transports)
+        assertEquals(before.bases.mapValues {it.value.supplies},after.bases.mapValues {it.value.supplies})
+    }
     @Test fun fortressReturnPublishesTheDesignationClearedByTheSameSettlement() {
         val session = SessionSimulation(SessionRules.load()).exportState()
         val preferred = planet.copy(grid = 2490)

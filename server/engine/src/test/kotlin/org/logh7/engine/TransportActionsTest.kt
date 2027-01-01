@@ -177,6 +177,81 @@ class TransportActionsTest {
         assertEquals(100,after.bases.getValue(1050).supplies,"the enemy receives nothing")
         assertEquals(StrategyActionRejection.TARGET,act(load(pack.id).copy(value=2),after).rejection)
     }
+    @Test fun capturedSourcePackagesServeNeitherOwnerWhileLoadedCargoStillDeliversOnce() {
+        val heinessen=GalaxyBase(1051,2488,80,0,Capital.ALLIANCE.baseName,0,20f,86400,0,0f,2f)
+        val world=Galaxy(galaxy.systems,galaxy.bases+heinessen,galaxy.starts)
+        val both=SessionSimulation(SessionRules.load()).also {
+            it.join("officer",Power.EMPIRE,false,"o");it.join("captain",Power.EMPIRE,false,"c")
+            it.join("quartermaster",Power.ALLIANCE,false,"q");it.join("skipper",Power.ALLIANCE,false,"s")
+        }.exportState()
+        val quartermaster=officer.copy(characterId=10002,country=Power.ALLIANCE.country,baseId=1051,grid=2488)
+        val skipper=quartermaster.copy(characterId=10003,baseId=1050)
+        val pilots=mapOf("officer" to officer,"captain" to captain,"quartermaster" to quartermaster,"skipper" to skipper)
+        fun run(r:StrategyActionRequest,s:PlanetStocks,pilot:Navigator=pilots.getValue(r.account))=
+            StrategyActions.evaluate(world,r,both,pilot,s)
+        val initial=stocks().let {it.copy(bases=it.bases+(1051 to PlanetStock(1051,3,0,0,0,0)),
+            outfits=it.outfits+(200 to it.outfits.getValue(200).copy(position=OutfitPosition(2488,1050))))}
+        val request=plan(supplies=30,kind=TransportActions.NO_UNIT,count=0).copy(base=1050,target=1049)
+        val planned=assertNotNull(run(request,assertNotNull(run(request,initial).stocks)).stocks)
+        assertEquals(listOf(1,2),planned.strategic.transports.map {it.id});assertEquals(40,planned.bases.getValue(1050).supplies)
+        val aboard=assertNotNull(run(load(1),planned,captain.copy(grid=2488,baseId=1050)).stocks)
+        val assault=ActiveGroundUnits(listOf(ActiveGroundUnit(2,UnitStack(4),base=1050)))
+        val foreignHull=ActiveShipUnits(listOf(ActiveShipUnit(3,
+            UnitStack(ProductionUnits.definitions.first {it.ship && it.power==3 && it.name.startsWith("輸送艦")}.kind))))
+        val freighter=OutfitStock(201,3,OutfitKind.TRANSPORT,1051,302,10003,UnitInventory(foreignHull.quantities()),
+            activeShips=foreignHull,position=OutfitPosition(2488,1050))
+        val contested=aboard.copy(nextShipId=4,logisticsOfficers=aboard.logisticsOfficers+(10002 to LogisticsOffice.ALLIANCE_THIRD),
+            outfits=aboard.outfits+mapOf(200 to aboard.outfits.getValue(200).copy(position=OutfitPosition(2487,1049)),201 to freighter,
+                202 to OutfitStock(202,3,OutfitKind.GROUND,1051,303,units=UnitInventory(troops=assault.quantities()),activeGround=assault)),
+            warehouses=aboard.warehouses+mapOf(302 to OutfitWarehouse(302,3,OutfitKind.TRANSPORT,1051,201),
+                303 to OutfitWarehouse(303,3,OutfitKind.PATROL,1051)))
+        val occupations=mutableListOf<BaseOccupation>()
+        val captured=BaseOccupationOperations.advance(both,world,mutableMapOf(),contested,10000,1,occupations,mutableListOf())
+        assertEquals(Power.ALLIANCE.country,occupations.single().country)
+        assertEquals(70,captured.bases.getValue(1050).supplies,"only the unladen package joins the captured stock")
+        assertEquals(listOf(1),captured.strategic.transports.map {it.id})
+
+        fun cancel(account:String,connection:String,character:Int,power:Power,card:Int,pack:Int)=
+            StrategyActionRequest(account,connection,character,power,1,TransportActions.CANCEL,card,5,target=pack)
+        fun foreignLoad(pack:Int)=StrategyActionRequest("skipper","s",10003,Power.ALLIANCE,1,TransportActions.LOAD,180,5,outfit=201,target=pack)
+        for(r in listOf(load(2).copy(value=1),cancel("officer","o",10000,Power.EMPIRE,25,2),foreignLoad(1),foreignLoad(2),
+            cancel("quartermaster","q",10002,Power.ALLIANCE,150,1),cancel("quartermaster","q",10002,Power.ALLIANCE,150,2))) {
+            val denied=run(r,captured)
+            assertEquals(StrategyActionRejection.TARGET,denied.rejection,"${r.account} ${r.command} ${r.target}")
+            assertSame(captured,denied.stocks);assertSame(pilots.getValue(r.account),denied.player)
+        }
+
+        // The stock itself belongs to the new owner, who can ship exactly what was seized.
+        val export=StrategyActionRequest("quartermaster","q",10002,Power.ALLIANCE,1,TransportActions.PLAN,150,5,
+            base=1050,target=1051,amount=70,value=TransportActions.NO_UNIT)
+        assertEquals(StrategyActionRejection.RESOURCE,run(export.copy(amount=71),captured).rejection)
+        val exported=run(export,captured);assertNull(exported.rejection);assertEquals(920,exported.player?.mcp)
+        val own=assertNotNull(exported.stocks).strategic.transports.last()
+        assertEquals(3,own.id);assertEquals(Power.ALLIANCE.country,own.country)
+        assertNull(run(foreignLoad(own.id),assertNotNull(exported.stocks)).rejection)
+
+        val delivered=run(load(1).copy(value=2),captured);assertNull(delivered.rejection);assertEquals(840,delivered.player?.mcp)
+        val after=assertNotNull(delivered.stocks);assertTrue(after.strategic.transports.isEmpty())
+        assertEquals(5030,after.bases.getValue(1049).supplies);assertEquals(70,after.bases.getValue(1050).supplies)
+    }
+    @Test fun onlyTheCarryingOutfitCanUnloadAndNoOtherOutfitInheritsSunkCargo() {
+        val planned=assertNotNull(act(plan(),stocks()).stocks)
+        val aboard=assertNotNull(act(load(1),planned).stocks)
+        val dock=OutfitPosition(2488,1050)
+        val carrier=aboard.outfits.getValue(200).copy(position=dock)
+        val moved=aboard.copy(nextShipId=3,outfits=mapOf(200 to carrier,201 to carrier.copy(id=201,warehouseId=301,
+                activeShips=ActiveShipUnits(listOf(ActiveShipUnit(2,hull,boats=boats))))),
+            warehouses=aboard.warehouses+(301 to OutfitWarehouse(301,2,OutfitKind.TRANSPORT,1049,201)))
+        val other=load(1).copy(outfit=201,value=2)
+        val denied=act(other,moved)
+        assertEquals(StrategyActionRejection.AUTHORITY,denied.rejection);assertSame(moved,denied.stocks);assertEquals(1000,denied.player?.mcp)
+        val sunk=TransportActions.settleCargo(moved.copy(outfits=moved.outfits+(200 to TacticalLosses.apply(carrier,1,boats))),moved)
+        assertTrue(sunk.strategic.transports.isEmpty());assertEquals(moved.bases,sunk.bases)
+        for(r in listOf(other,load(1).copy(value=2))) {
+            val gone=act(r,sunk)
+            assertEquals(StrategyActionRejection.TARGET,gone.rejection);assertSame(sunk,gone.stocks);assertEquals(1000,gone.player?.mcp)
+        }
+    }
     @Test fun cancellingReturnsAnUnloadedPackageAndASunkCarrierLosesItsShare() {
         val s=assertNotNull(act(plan(),stocks()).stocks);val id=s.strategic.transports.single().id
         val cancel=StrategyActionRequest("officer","o",10000,Power.EMPIRE,1,TransportActions.CANCEL,25,5,target=id)
