@@ -79,6 +79,38 @@ class GameCommunicationTest {
             assertTrue(rows().none {opcode(it)==0x0f13})
         }
     }
+    @Test fun proposalMarksNeverTouchStoredMailWithTheSameNumberAndRowsStayWithinTheNativeBuffer() {
+        val hub=GamePresence();val post=19;val owner=a;val sender=b.copy(country=a.country)
+        hub.update(member(owner,"first",mutableListOf()).copy(offices=listOf(org.logh7.protocol.BootstrapMessages.OfficeCard(post,1049))))
+        val mail=ProposalMail(1,sender.character,owner.character,17,post,ProposalActions.RESIGNATION,true,100,86500,country=a.country)
+        // 350 answered proposals of the owner, one waiting row older than all of them.
+        var state=ProposalState(listOf(mail)+(2..351).map {mail.copy(id=it,sender=owner.character,recipient=sender.character,senderCard=post,card=17,reply=0)})
+        val store=Store()
+        GameCommunication(hub,{7},{_,id->listOf(owner,sender).singleOrNull {it.character==id}},{false},{store},proposals={state}).use {service->
+            val office=peer(owner).copy(extra=listOf(0,0,post))
+            service.handle("first",owner,7,body(Wire.item(Wire.Item(0,-1,false,peer(owner),office,0,"보관","직무 편지"),0x0f10)),1)
+            val stored=store.state;val id=stored!!.messages.single().id
+            assertEquals(1,id,"the two kinds of mail number their rows separately")
+            for(opcode in listOf(0x0f11,0x0f12)) {
+                val reply=service.handle("first",owner,7,body(Wire.change(Wire.Change(office,true,id),opcode)),2)
+                assertEquals(listOf(opcode),reply.map(::opcode));assertEquals(stored,store.state)
+            }
+            val answers=state
+            state=ProposalState((1..301).map {mail.copy(id=it,expiresAt=90000L-it)})
+            val waiting=service.handle("first",owner,7,body(Wire.begin(Wire.Query(office,true,true))),200)
+                .filter {opcode(it)==0x0f13}.map {ByteBuffer.wrap(it).getInt(6)}
+            assertEquals((2..301).toList(),waiting,"the one that can wait longest is left out")
+            state=answers
+            val rows=service.handle("first",owner,7,body(Wire.begin(Wire.Query(office,true,true))),200)
+                .filter {opcode(it) in listOf(0x0f13,0x0f14)}
+            assertEquals(300,rows.size)
+            assertEquals(1,ByteBuffer.wrap(rows.single {opcode(it)==0x0f13}).getInt(6),"the waiting row is never pushed out")
+            assertEquals(351,ByteBuffer.wrap(rows.last()).getInt(6),"the newest answers stay")
+            state=ProposalState()
+            service.handle("first",owner,7,body(Wire.change(Wire.Change(office,true,id),0x0f11)),3)
+            assertTrue(store.state!!.messages.single().read,"stored office mail still works once no proposal uses the number")
+        }
+    }
     @Test fun boundResignationIsNotListedUnderTheSameCardForAnotherFleet() {
         val hub=GamePresence()
         val post=FleetOffice.EMPIRE_COMMANDER.card
@@ -204,12 +236,28 @@ class GameCommunicationTest {
             val request=Wire.Exchange(peer(a),peer(b),1,0)
             service.handle("first",a,7,body(Wire.exchange(request)),0)
             clock=60_001
-            assertFails {service.handle("second",b,7,body(Wire.exchange(request.copy(phase=3,result=1))),0)}
+            fun refused(packets:List<ByteArray>) {
+                assertEquals(listOf(0x0500),packets.map(::opcode),"an ordinary change of circumstances keeps the connection")
+                assertEquals(0x0f0b,ByteBuffer.wrap(packets.single()).getShort(6).toInt() and 65535)
+            }
+            fun accepted()=refused(service.handle("second",b,7,body(Wire.exchange(request.copy(phase=3,result=1))),0))
+            fun told() {
+                val end=Wire.exchange(body(messages.single().single()))
+                assertEquals(listOf(a.character,b.character,4,3),listOf(end.first.id,end.second.id,end.phase,end.result),"the requester sees the end too")
+            }
+            messages.clear();accepted();told()
+            messages.clear();accepted();assertTrue(messages.isEmpty(),"an offer that is gone tells nobody twice")
+            service.handle("first",a,7,body(Wire.exchange(request)),0)
             hub.update(second.copy(player=second.player.copy(spotId=10490002)))
-            assertFails {service.handle("first",a,7,body(Wire.exchange(request)),0)}
+            messages.clear();accepted();told();hub.update(second)
+            hub.update(second.copy(player=second.player.copy(spotId=10490002)))
+            refused(service.handle("first",a,7,body(Wire.exchange(request)),0))
+            hub.remove("second");refused(service.handle("first",a,7,body(Wire.exchange(request)),0))
+            refused(service.handle("first",a,7,body(Wire.exchange(request.copy(second=Wire.Peer(77777)))),0))
             hub.update(second);service.handle("first",a,7,body(Wire.exchange(request)),0)
             service.disconnected("second");hub.remove("second");hub.update(second.copy(connection="again"))
-            assertFails {service.handle("again",b,7,body(Wire.exchange(request.copy(phase=3,result=1))),0)}
+            refused(service.handle("again",b,7,body(Wire.exchange(request.copy(phase=3,result=1))),0))
+            assertFails {service.handle("again",b,7,body(Wire.exchange(request)),0)} // Still a forged requester.
             assertNull(store.state)
         }
     }
