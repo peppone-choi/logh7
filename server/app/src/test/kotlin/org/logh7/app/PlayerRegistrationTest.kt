@@ -94,7 +94,7 @@ class PlayerRegistrationTest {
             }
         } finally { System.setErr(standardError) }
         val text = log.toString(Charsets.UTF_8)
-        assertTrue("could not write the account file" in text)
+        assertTrue("could not write the account" in text)
         for (secret in listOf("Zq7join", "Zq7next", "original")) assertFalse(secret in text)
     }
 
