@@ -288,11 +288,13 @@ class WorldEngine(scope: CoroutineScope, private val rules: SessionRules = Sessi
         val settledStocks=production.snapshot(session.generation)
         val changedMerit=if(oldStocks==null)emptyList() else settledStocks?.strategic?.people.orEmpty()
             .filter { (id,person)->person.merit!=(oldStocks.strategic.people[id]?.merit ?: 0L) }.keys.toList()
-        val clearedReturnBases=if(previousSocial?.coup==settledStocks?.social?.coup) emptyList() else
+        val coupOffices=changedCoupOffices(previousStocks,settledStocks)
+        val changedByCoup=if(previousSocial?.coup==settledStocks?.social?.coup) emptyList() else
             navigation.snapshot(session.generation).mapNotNull { (account, player) ->
                 val connection=session.participants[account]?.connection ?: return@mapNotNull null
                 val id=player.characterId
-                id.takeIf { player.returnBase==0 && (before[account]?.returnBase ?: 0)>0 && id !in experienced &&
+                id.takeIf { (id in coupOffices || player.returnBase==0 && (before[account]?.returnBase ?: 0)>0) &&
+                    id !in experienced &&
                     occupations.none {it.recipients[id]==connection} && fortressSunk.none {it==player} &&
                     impacts.none {it.departed==player && it.recipients[id]==connection} }
             }
@@ -302,7 +304,8 @@ class WorldEngine(scope: CoroutineScope, private val rules: SessionRules = Sessi
             val defeated = impacts.mapNotNull { it.departed?.characterId } + fortressSunk.map { it.characterId }
             publishTacticalOfficeRefresh(previousStocks, settledStocks, defeated)
         }
-        val changedCharacters=(changedMerit+clearedReturnBases+officeTargets).distinct()
+        val released=previousSocial?.justice?.detentions?.keys.orEmpty()-settledStocks?.social?.justice?.detentions?.keys.orEmpty()
+        val changedCharacters=(changedMerit+changedByCoup+released+officeTargets).distinct()
         if(changedCharacters.isNotEmpty())for(observer in characterRefreshObservers)try {observer(changedCharacters)}
         catch(failure:Exception){System.err.println("Character refresh delivery failed: ${failure.javaClass.simpleName}")}
     }
@@ -448,6 +451,14 @@ class WorldEngine(scope: CoroutineScope, private val rules: SessionRules = Sessi
         if (outfits.isEmpty()) return
         for (observer in tacticalOfficeObservers) try { observer(updated.generation, outfits) }
         catch (failure: Exception) { System.err.println("Tactical office refresh delivery failed: ${failure.javaClass.simpleName}") }
+    }
+
+    /** Holders whose cards a revolt, its success or its suppression gave or took in this commit. */
+    private fun changedCoupOffices(old: PlanetStocks?, updated: PlanetStocks?): Set<Int> {
+        if (officePolicy == null || old == null || updated == null || old.social.coup == updated.social.coup) return emptySet()
+        val before = officePolicy.all(old).toSet()
+        val after = officePolicy.all(updated).toSet()
+        return ((before - after) + (after - before)).map { it.character }.toSet()
     }
 
     private fun settleOfficeRecovery(now: Long, old: PlanetStocks, updated: PlanetStocks,
@@ -1427,8 +1438,9 @@ class WorldEngine(scope: CoroutineScope, private val rules: SessionRules = Sessi
                                 if (after != player) cancelledDocking += updated
                                 updated
                             } else recoveredPlayers
+                            val coupOffices = changedCoupOffices(inventory, prepared)
                             val refreshed = next.filter { (account, player) ->
-                                account != i.account && (account in result.navigators ||
+                                account != i.account && (account in result.navigators || player.characterId in coupOffices ||
                                     player.returnBase != recoveredPlayers.getValue(account).returnBase)
                             }
                             worldStateCommitter.saveWorld(next,prepared)

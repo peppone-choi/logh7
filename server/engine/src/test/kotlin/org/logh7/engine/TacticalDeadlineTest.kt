@@ -177,6 +177,68 @@ class TacticalDeadlineTest {
         } finally {rig.engine.drainAndClose()}
     }
 
+    @Test fun aReleasedDetaineeIsRefreshedEvenWhenItsMeritDidNotChange() = runTest {
+        val rig=Rig(this,testScheduler,justiceDeadline=true,detaineeMerit=0)
+        val refreshed=mutableListOf<List<Int>>()
+        val subscription=rig.engine.observeCharacterRefresh {ids->
+            assertEquals(9,rig.engine.snapshot().planetStocks!!.strategic.people.getValue(10000).rank)
+            refreshed.add(ids)
+        }
+        try {
+            rig.engine.submit(WorldCommand.Probe);runCurrent()
+            advanceTimeBy(624);runCurrent()
+            assertTrue(refreshed.isEmpty())
+            advanceTimeBy(1);runCurrent()
+            assertEquals(listOf(listOf(10000)),refreshed)
+            advanceTimeBy(375);runCurrent()
+            assertEquals(1,refreshed.size)
+        } finally {
+            subscription.close()
+            rig.engine.drainAndClose()
+        }
+    }
+
+    @Test fun revoltAndItsSuccessRefreshEveryHolderWhoseCardsChanged() = runTest {
+        val rig = Rig(this, testScheduler, coupRevolt = true, revoltInspector = 10003)
+        val policy = OrganizationalOfficePolicy(rig.galaxy)
+        fun cards(character: Int) = policy.held(rig.engine.snapshot().planetStocks!!, character).map { it.card }.toSet()
+        // Each delivery with the cards its recipients held at that moment.
+        val refreshed = mutableListOf<Map<Int, Set<Int>>>()
+        val subscription = rig.engine.observeCharacterRefresh { ids -> refreshed.add(ids.associateWith(::cards)) }
+        try {
+            rig.connectPilot()
+            val joined = CompletableDeferred<Admission>()
+            rig.engine.submit(WorldCommand.Join("rebel", Power.EMPIRE, false, joined, "r", 1))
+            assertEquals(Admission.ACCEPTED, joined.await())
+            assertEquals(setOf(57), cards(10003))
+            val result = CompletableDeferred<SocialResult>()
+            val request = StrategyActionRequest("pilot", "c", 10000, Power.EMPIRE, 1, CoupActions.REVOLT, 0, 7)
+            rig.engine.submit(WorldCommand.Social(SocialRequest(request), result))
+            val revolt = result.await()
+            assertTrue(revolt.changed)
+            assertTrue(cards(10003).isEmpty())
+            assertEquals(setOf(68), cards(10000))
+            assertEquals(setOf(69), cards(10002))
+            assertEquals(setOf("rebel", "unaffected"), revolt.navigators.keys)
+            assertTrue(refreshed.isEmpty())
+
+            rig.engine.submit(WorldCommand.AdvanceTo(625))
+            runCurrent()
+            val hold = CoupActions.CAPITAL_DAYS * Justice.DAY
+            rig.engine.submit(WorldCommand.AdvanceTo(625 + hold * 1000 / SessionRules.load().speed))
+            runCurrent()
+            assertEquals(setOf(1), cards(10000))
+            assertTrue(cards(10002).isEmpty())
+            val delivered = refreshed.flatMap { it.entries }
+            assertEquals(setOf(10000, 10002), delivered.map { it.key }.toSet(), "only connected holders need the live refresh")
+            assertEquals(setOf(1), delivered.last { it.key == 10000 }.value)
+            assertTrue(delivered.last { it.key == 10002 }.value.isEmpty(), "the deputy's rebel card is gone on screen too")
+        } finally {
+            subscription.close()
+            rig.engine.drainAndClose()
+        }
+    }
+
     @Test fun restoredCapitalOccupationTransfersPowerAtItsDeadline() = runTest {
         val hold=CoupActions.CAPITAL_DAYS*Justice.DAY
         val rig=Rig(this,testScheduler,resumedAt=hold*1000/SessionRules.load().speed,coupDeadline=true)
@@ -709,7 +771,7 @@ class TacticalDeadlineTest {
         awaitIdentities:Boolean=false,mailDeadline:Boolean=false,orderDeadline:Boolean=false,justiceDeadline:Boolean=false,espionageDeadline:Boolean=false,tradeDeadline:Boolean=false,shipOrder:Boolean=false,fortressDeadline:Boolean=false,
         operationDeadline:Boolean=false,exchangeOffer:Boolean=false,coupDeadline:Boolean=false,dismissalOrder:Boolean=false,coupRevolt:Boolean=false,
         shipyardLifecycle: Boolean = false, shipyardReadyIn: Long? = null, retreatOperation: Boolean = false,
-        withWorldCommitter: Boolean = true) {
+        withWorldCommitter: Boolean = true, detaineeMerit: Long = 100, revoltInspector: Int = 0) {
         private val rules=SessionRules.load()
         val start=rules.startSeconds
         var fail=false
@@ -759,7 +821,7 @@ class TacticalDeadlineTest {
                 val pilot=players.getValue("pilot")
                 players=mapOf("pilot" to pilot.copy(baseId=1000,mode=4,spotId=10000019,cpPaused=false,motion=null,energy=null,hull=null))
                 val detention=Detention(10000,CountryId(2),start,start+15,base=1000)
-                stocks=stocks.copy(strategic=StrategicState(people=mapOf(10000 to StrategicPerson(rank=8,merit=100))),
+                stocks=stocks.copy(strategic=StrategicState(people=mapOf(10000 to StrategicPerson(rank=8,merit=detaineeMerit))),
                     social=stocks.social.copy(justice=JusticeState(detentions=mapOf(10000 to detention))))
             }
             if(mailDeadline) {
@@ -801,7 +863,7 @@ class TacticalDeadlineTest {
                 players = mapOf("pilot" to leader, "loyal" to reserved(10001, 1049),
                     "rebel" to reserved(10002, 1050), "unaffected" to reserved(10003, 1050))
                 val plot = Plot(10000, Power.EMPIRE.country, start, members = listOf(10002))
-                stocks = stocks.copy(bases = mapOf(1049 to PlanetStock(1049,2,0,0,0,0),
+                stocks = stocks.copy(bases = mapOf(1049 to PlanetStock(1049,2,0,0,0,0,guardInspectorId=revoltInspector),
                     1050 to PlanetStock(1050,2,0,0,0,0)), social = stocks.social.copy(
                     coup = CoupState(plots = mapOf(10000 to plot))))
             }

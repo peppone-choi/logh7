@@ -3118,6 +3118,7 @@ class GameExchange(
                                             target.id!=character.id && countryOf[target.id.toInt()]==country &&
                                                 !org.logh7.engine.BattleDeath.deceased(inventory,target.id.toInt()) &&
                                                 !inventory.social.justice.detained(target.id.toInt()) &&
+                                                org.logh7.engine.CoupActions.camp(inventory,target.id.toInt(),country)==role.camp &&
                                                 policy.eligible(inventory,role,character.id.toInt(),actorRank,target.id.toInt(),
                                                     scope.rank(inventory,target.id.toInt(),target.rank)) &&
                                                 policy.cardCount(inventory,target.id.toInt())<14 &&

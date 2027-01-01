@@ -45,10 +45,14 @@ object JusticeActions {
         val j=s.social.justice
         return s.copy(social=s.social.copy(justice=j.copy(detentions=j.detentions-d.character)))
     }
-    private fun demote(s:PlanetStocks,id:Int,steps:Int,halveMerit:Boolean):PlanetStocks {
+    private fun demote(s:PlanetStocks,players:Map<String,Navigator>,id:Int,steps:Int,halveMerit:Boolean,catalog:CountryCatalog):PlanetStocks {
         val person=s.strategic.people[id] ?: return s
         val rank=person.rank ?: return s
-        val next=if(rank<=1)rank else minOf(20,rank+steps)
+        // The alliance ladder has no rank 3, as in PersonnelActions.
+        val country=players.values.singleOrNull {it.characterId==id && it.generation==s.generation}?.country
+        val skipped=if(rank<3 && rank+steps>=3 && country?.let {catalog.countries[it.value]}
+            ?.let {catalog.families[it.family]}?.ranks=="alliance")1 else 0
+        val next=if(rank<=1)rank else minOf(20,rank+steps+skipped)
         return s.copy(strategic=s.strategic.copy(people=s.strategic.people+(id to person.copy(rank=next,
             merit=if(halveMerit)person.merit/2 else person.merit))))
     }
@@ -74,7 +78,7 @@ object JusticeActions {
         }
         for(d in next.social.justice.detentions.values.filter {it.releaseAt<=now}.sortedBy {it.character}) {
             next=release(g,next,players,d)
-            next=if(d.severe)demote(next,d.character,2,false) else demote(next,d.character,1,true)
+            next=if(d.severe)demote(next,players,d.character,2,false,countries) else demote(next,players,d.character,1,true,countries)
         }
         return next
     }
@@ -231,7 +235,7 @@ object JusticeActions {
                 val players=LinkedHashMap(accounts)
                 val next=when(i.value) {
                     Justice.ACQUITTAL -> release(g,s,players,d)
-                    Justice.LENIENT -> demote(release(g,s,players,d),i.target,1,true)
+                    Justice.LENIENT -> demote(release(g,s,players,d),players,i.target,1,true,catalog)
                     Justice.SEVERE -> s.copy(social=s.social.copy(justice=j.copy(detentions=j.detentions+(i.target to
                         d.copy(releaseAt=now+Justice.SEVERE_DAYS*Justice.DAY,severe=true)))))
                     else -> return reject(SocialRejection.COMMAND)
