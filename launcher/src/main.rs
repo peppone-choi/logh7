@@ -2,6 +2,7 @@ mod audio;
 mod config;
 mod connection;
 mod download;
+mod environment;
 mod graphic_config;
 mod patch;
 mod report;
@@ -221,6 +222,9 @@ fn run(failed: &mut Option<(String, Stage)>) -> Result<i32, String> {
             println!("화면 크기를 {width}×{height}로 설정했습니다");
         }
     }
+    for notice in environment::check(&config.client_root) {
+        println!("주의: {notice}");
+    }
     audio::check()?;
     println!(
         "접속 대상: {}:{} · 활성 오디오 출력 확인",
@@ -235,7 +239,12 @@ fn run(failed: &mut Option<(String, Stage)>) -> Result<i32, String> {
         .env("LOGH7_UI_SCALE", &config.ui_scale)
         .current_dir(exe.parent().unwrap())
         .spawn()
-        .map_err(|_| "게임 프로세스를 실행하지 못했습니다")?;
+        .map_err(|error| {
+            format!(
+                "게임 프로세스를 실행하지 못했습니다(Windows 오류 {}). 백신이 G7MTClient.exe를 막았는지 확인하세요",
+                error.raw_os_error().unwrap_or(0)
+            )
+        })?;
     println!("게임 PID: {}", child.id());
     child
         .wait()
@@ -249,6 +258,7 @@ fn main() -> ExitCode {
         Ok(code) => {
             if code != 0 {
                 eprintln!("게임 종료 코드: {code}");
+                environment::wait_before_closing();
             }
             ExitCode::from(if code == 0 { 0 } else { 1 })
         }
@@ -264,6 +274,7 @@ fn main() -> ExitCode {
                     }
                 );
             }
+            environment::wait_before_closing();
             ExitCode::FAILURE
         }
     }

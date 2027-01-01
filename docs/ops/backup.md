@@ -47,7 +47,17 @@
 
 `tools/ops/server_release.py`는 Gradle `installDist` 결과(`server/app/build/install/app`)를 `RELEASES/<이름>`에 해시 매니페스트와 함께 복사하고, `CURRENT`/`PREVIOUS` 파일로 활성 릴리스를 바꾼다. 실행 중(`/health` 응답)이면 전환을 거부하고, 매니페스트와 다른 파일이 있는 릴리스는 활성화하지 않는다. 시작 스크립트는 `classpath` 출력(`<릴리스>/lib/*`)을 `java -cp`에 넘긴다.
 
-업데이트 절차: 서버 정지 → `state_backup.py backup` → `server_release.py install`·`activate` → 시작·확인. 실패하면 정지 → `state_backup.py restore --force` → `rollback --characters <캐릭터 파일> --world <월드 상태 폴더> --world-definition <월드 정의 파일>` → 시작(아래 저장 형식 복귀 참고).
+업데이트 절차: 서버 정지 → `state_backup.py backup` → `server_release.py install` → `activate <이름> --backup <백업>` → 시작·확인. 실패하면 정지 → `state_backup.py restore --force <백업>` → `rollback` → 시작. 단계별 실패 대응은 [유지보수](maintenance.md#단계가-실패했을-때)에 있다.
+
+새 릴리스는 이전 릴리스가 읽지 못하는 형식을 쓸 수 있으므로 `activate`는 백업 없이 진행하지 않는다(2027-01-01).
+
+- `--backup`에는 **서버를 멈춘 뒤** 만든 백업을 넣는다. 손상됐거나 지금 저장 파일과 한 파일이라도 다르면 거부한다. 실행 중 백업은 그 뒤의 플레이가 빠지므로 대신할 수 없다. 월드가 여럿이면 월드마다 백업을 만들어 `--backup`을 반복한다. `--characters`·`--world`·`--session`·`--accounts`로 지정한 저장이 백업에 없어도 거부한다.
+- 백업에 적힌 저장 경로로 아래 형식 검사를 모두 실행한다. 경로와 백업은 `<릴리스 폴더>/SWITCH.json`에 남고, `rollback`은 옵션 없이도 같은 저장을 검사한다. 거부하면 복원할 백업을 알려 준다.
+- `--definitions-db`를 쓰면 정의 DB가 든 백업도 필요하다. 오프라인 백업에는 DB가 없으므로, 정지 전에 만든 실행 중 백업을 `--backup`에 하나 더 넣는다. 공통 평판 파일은 월드 백업에 들어가지 않으므로 직접 복사해 둔다.
+- `rollback`은 마지막 `activate`를 되돌릴 때만 쓴다. 다시 새 릴리스로 가려면 새 백업으로 `activate`한다.
+- 저장을 쓰지 않는 시험 서버만 `--no-saved-state`로 바꾼다.
+- 복사 도중 멈춘 `install`과 `backup`은 `.partial`로 남고 완성본으로 취급하지 않는다. 같은 명령을 다시 실행한다.
+- `--health`를 생략하면 47901과 47951을 모두 확인한다. 다른 운영 포트를 쓰면 반드시 지정한다. 여러 개는 공백으로 나눠 따옴표로 묶는다.
 
 로컬 리허설(`work/release-20261103`, 단위 검사 2개 통과): 정상 릴리스 `good`로 시작·정지하고 상태를 백업한 뒤, 앱 jar를 잘라 만든 `broken` 릴리스를 활성화하자 서버가 `ClassNotFoundException`으로 시작하지 못했다. `rollback`(good 복귀)과 상태 복원 뒤 재시작해 `/health` 응답과 백업 시점 게임 시각을 확인했다. 무중단 전환·자동 상태 확인·원격 배포는 미구현이다. `evidence:guess`
 

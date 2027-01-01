@@ -8,9 +8,11 @@ import unittest
 import zipfile
 from contextlib import redirect_stdout
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import server_release  # noqa: E402
+import state_backup  # noqa: E402
 
 
 class ServerReleaseTest(unittest.TestCase):
@@ -22,6 +24,10 @@ class ServerReleaseTest(unittest.TestCase):
         (self.build / "bin").mkdir()
         (self.build / "lib" / "app.jar").write_bytes(b"v1")
         self.releases = root / "releases"
+        # These tests are about the format checks; BackupBeforeActivationTest covers the backup itself.
+        backup = patch.object(server_release, "require_backup", lambda *args: {})
+        backup.start()
+        self.addCleanup(backup.stop)
 
     def tearDown(self):
         self.temp.cleanup()
@@ -484,6 +490,122 @@ class ServerReleaseTest(unittest.TestCase):
                 self.tool("rollback", *options)
         sanctions.write_text("@count=1\nsuspend.test=1\n", encoding="utf-8")
         self.tool("rollback", *options)
+
+
+class BackupBeforeActivationTest(unittest.TestCase):
+    """A release that writes a newer format is only reachable with a way back."""
+    CODEC = "org/logh7/persistence/SessionCodec.class"
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name) / "운영 폴더"
+        self.releases, self.state = self.root / "releases", self.root / "state"
+        for name, schema in (("old", 3), ("new", 4)):
+            lib = self.root / f"build-{name}" / "lib"
+            lib.mkdir(parents=True)
+            with zipfile.ZipFile(lib / "persistence.jar", "w") as jar:
+                jar.writestr(self.CODEC, ServerReleaseTest.int_class("SCHEMA", schema))
+            self.release("install", lib.parent, "--name", name)
+        self.characters, self.world, self.session = (self.state / name for name in ("characters.properties", "world", "session"))
+        self.world.mkdir(parents=True)
+        self.session.mkdir()
+        self.characters.write_text("pilot=1008040000\n")
+        (self.world / "CURRENT").write_text("world")
+        self.save(3)
+
+    def save(self, schema):
+        payload = struct.pack(">I", schema) + b"state"
+        frame = struct.pack(">I", len(payload)) + payload + hashlib.sha256(payload).digest()
+        (self.session / "session.checkpoint").write_bytes(frame)
+        (self.session / "session.journal").write_bytes(frame)
+
+    def release(self, command, *args):
+        out = io.StringIO()
+        with redirect_stdout(out):
+            server_release.main(["--health", "", command, *map(str, args), "--releases", str(self.releases)])
+        return out.getvalue()
+
+    def back_up(self, name):
+        archive = self.root / name
+        with redirect_stdout(io.StringIO()):
+            state_backup.main(["--health", "", "backup", "--characters", str(self.characters), "--world", str(self.world),
+                               "--session", str(self.session), "--out", str(archive)])
+        return archive
+
+    def active(self):
+        return server_release.pointer(self.releases, "CURRENT")
+
+    def test_an_update_needs_a_current_backup_and_rollback_remembers_the_state(self):
+        self.release("activate", "old", "--backup", self.back_up("first"))
+        for options in ((), ("--characters", self.characters), ("--session", self.session), ("--no-saved-state", "--world", self.world)):
+            with self.subTest(options=options), self.assertRaisesRegex(SystemExit, "backup"):
+                self.release("activate", "new", *options)
+        before = self.back_up("before")
+        self.save(3)
+        with (self.session / "session.journal").open("ab") as journal:  # played on after the backup
+            journal.write((self.session / "session.checkpoint").read_bytes())
+        with self.assertRaisesRegex(SystemExit, "older than the saved state .session/session.journal"):
+            self.release("activate", "new", "--backup", before)
+        self.assertEqual("old", self.active())
+        latest = self.back_up("latest")
+        damaged = self.back_up("damaged")
+        (damaged / "world" / "CURRENT").write_text("x")
+        with self.assertRaisesRegex(SystemExit, "backup damaged"):
+            self.release("activate", "new", "--backup", damaged)
+        self.assertIn(str(latest), self.release("activate", "new", "--backup", latest))
+        self.assertEqual("new", self.active())
+
+        self.save(4)  # the new release moved to its own format
+        with self.assertRaisesRegex(SystemExit, "unsupported session schema 4.*latest"):
+            self.release("rollback")
+        self.assertEqual("new", self.active())
+        with redirect_stdout(io.StringIO()):
+            state_backup.main(["--health", "", "restore", str(latest), "--force"])
+        self.release("rollback")
+        self.assertEqual("old", self.active())
+        # Going forward again is a new update, not a second rollback.
+        with self.assertRaisesRegex(SystemExit, "use activate new --backup"):
+            self.release("rollback")
+
+    def test_existing_state_is_backed_up_before_the_first_activation(self):
+        with self.assertRaisesRegex(SystemExit, "no backup of the saved state"):
+            self.release("activate", "new", "--session", self.session)
+        self.assertIsNone(self.active())
+
+    def test_a_server_without_saved_state_says_so(self):
+        self.release("activate", "old")
+        with self.assertRaises(SystemExit):
+            self.release("activate", "new")
+        self.release("activate", "new", "--no-saved-state")
+        self.release("rollback")
+        self.assertEqual("old", self.active())
+
+    def test_the_definitions_database_needs_its_own_backup(self):
+        latest = self.back_up("latest")
+        with self.assertRaisesRegex(SystemExit, "definitions database"):
+            self.release("activate", "new", "--backup", latest, "--definitions-db")
+
+    def test_interrupted_steps_leave_the_old_release_and_can_be_repeated(self):
+        self.release("activate", "old", "--backup", self.back_up("first"))
+        latest = self.back_up("latest")
+        with patch.object(server_release.os, "fsync", side_effect=OSError("disk full")):
+            with self.assertRaises(OSError):
+                self.release("activate", "new", "--backup", latest)
+        self.assertEqual("old", self.active())
+        self.release("activate", "new", "--backup", latest)
+        with patch.object(state_backup.shutil, "copy2", side_effect=OSError("disk full")):
+            with self.assertRaises(OSError):
+                self.back_up("later")
+        self.assertFalse((self.root / "later").exists())
+        self.back_up("later")
+        with patch.object(server_release, "sha256", side_effect=OSError("disk full")):
+            with self.assertRaises(OSError):
+                self.release("install", self.root / "build-new", "--name", "newer")
+        with self.assertRaisesRegex(SystemExit, "release not installed"):
+            self.release("activate", "newer", "--backup", self.back_up("again"))
+        self.release("install", self.root / "build-new", "--name", "newer")
+
 
 if __name__ == "__main__":
     unittest.main()

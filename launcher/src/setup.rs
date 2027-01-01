@@ -57,6 +57,8 @@ pub fn configure(
                 "게임 설치 폴더 (exe와 data가 있는 폴더)",
                 Some("."),
             )?;
+            // 탐색기의 「경로로 복사」는 경로를 따옴표로 감싼다.
+            let root = root.trim_matches('"');
             let account = ask(input, output, "등록한 게임 계정", None)?;
             format!(
                 "client_root={root}\r\nhost={host}\r\nport={port}\r\naccount={account}\r\nlogin_ui=true\r\n"
@@ -158,7 +160,9 @@ fn save(path: &Path, original: Option<&str>, updated: &str) -> Result<(), String
         .create_new(true)
         .write(true)
         .open(&staging)
-        .map_err(|_| "설정 임시 파일을 만들 수 없습니다")?;
+        .map_err(|_| {
+            "설정을 저장할 수 없습니다. 런처를 Program Files가 아닌, 쓸 수 있는 폴더로 옮긴 뒤 다시 실행하세요"
+        })?;
     let written = file
         .write_all(updated.as_bytes())
         .and_then(|()| file.sync_all());

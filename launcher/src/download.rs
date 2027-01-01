@@ -13,7 +13,8 @@ use std::{
 
 const LIMIT: usize = 256 << 20;
 
-fn https_agent(base: &str) -> Result<ureq::Agent, String> {
+/// 시스템 인증서로 확인하는 연결과, 그 확인이 실패했을 때 쓸 내장 공개 인증서 연결.
+fn https_agents(base: &str) -> Result<Vec<ureq::Agent>, String> {
     let uri = base
         .parse::<ureq::http::Uri>()
         .map_err(|_| "HTTPS 패치 주소 형식이 올바르지 않습니다")?;
@@ -25,38 +26,75 @@ fn https_agent(base: &str) -> Result<ureq::Agent, String> {
     {
         return Err("HTTPS 패치 주소 형식이 올바르지 않습니다".into());
     }
-    let tls = system_tls()?;
     let timeout = Some(Duration::from_secs(30));
-    Ok(ureq::Agent::config_builder()
-        .https_only(true)
-        .max_redirects(0)
-        .timeout_resolve(timeout)
-        .timeout_connect(timeout)
-        .timeout_recv_response(timeout)
-        .timeout_per_read(timeout)
-        .timeout_per_write(timeout)
-        .tls_config(tls)
-        .build()
-        .new_agent())
+    Ok(trusted_tls()
+        .into_iter()
+        .map(|tls| {
+            ureq::Agent::config_builder()
+                .https_only(true)
+                .max_redirects(0)
+                .timeout_resolve(timeout)
+                .timeout_connect(timeout)
+                .timeout_recv_response(timeout)
+                .timeout_per_read(timeout)
+                .timeout_per_write(timeout)
+                .tls_config(tls)
+                .build()
+                .new_agent()
+        })
+        .collect())
 }
 
-/// 시스템의 신뢰 인증서로 서버를 확인하는 TLS 설정.
-pub(crate) fn system_tls() -> Result<ureq::tls::TlsConfig, String> {
+/// 서버를 확인하는 TLS 설정을 시도할 순서대로 준다: 시스템의 신뢰 인증서, 내장한 공개 인증기관 목록.
+/// Windows는 루트 인증서를 처음 필요할 때 저장소에 내려받고, `rustls-native-certs`는 이미 저장된 것만
+/// 읽는다. 그래서 새로 설치한 PC에서는 정상 서버의 루트가 시스템 목록에 없을 수 있다.
+pub(crate) fn trusted_tls() -> Vec<ureq::tls::TlsConfig> {
     use ureq::tls::{Certificate, RootCerts, TlsConfig};
     let roots = rustls_native_certs::load_native_certs();
-    if roots.certs.is_empty() {
-        return Err("HTTPS 패치 서버를 확인할 신뢰 인증서를 읽지 못했습니다".into());
-    }
-    let roots = RootCerts::from(
-        roots
-            .certs
-            .iter()
-            .map(|cert| Certificate::from_der(cert.as_ref()).to_owned()),
-    );
-    Ok(TlsConfig::builder().root_certs(roots).build())
+    let system = (!roots.certs.is_empty()).then(|| {
+        RootCerts::from(
+            roots
+                .certs
+                .iter()
+                .map(|cert| Certificate::from_der(cert.as_ref()).to_owned()),
+        )
+    });
+    system
+        .into_iter()
+        .chain([RootCerts::WebPki])
+        .map(|roots| TlsConfig::builder().root_certs(roots).build())
+        .collect()
 }
 
-fn get_https(agent: &ureq::Agent, base: &str, relative: &str) -> Result<Vec<u8>, String> {
+/// 서버를 확인하지 못해 요청을 보내기 전에 끝난 오류.
+pub(crate) fn untrusted(error: &ureq::Error) -> bool {
+    match error {
+        ureq::Error::Tls(_) | ureq::Error::Rustls(_) => true,
+        ureq::Error::Io(error) => error.kind() == std::io::ErrorKind::InvalidData,
+        _ => false,
+    }
+}
+
+const UNTRUSTED: &str = "HTTPS 인증 또는 암호화 연결 실패";
+
+fn get_https(agents: &[ureq::Agent], base: &str, relative: &str) -> Result<Vec<u8>, String> {
+    let mut result = Err(UNTRUSTED.to_string());
+    for agent in agents {
+        result = get_https_with(agent, base, relative);
+        if result.as_ref().err().is_none_or(|error| error != UNTRUSTED) {
+            break;
+        }
+    }
+    result.map_err(|error| {
+        if error == UNTRUSTED {
+            format!("{error}. PC의 날짜와 시간, 패치 주소를 확인하세요")
+        } else {
+            error
+        }
+    })
+}
+
+fn get_https_with(agent: &ureq::Agent, base: &str, relative: &str) -> Result<Vec<u8>, String> {
     use std::fmt::Write as _;
     let mut url = format!("{}/", base.trim_end_matches('/'));
     for byte in relative.bytes() {
@@ -68,10 +106,7 @@ fn get_https(agent: &ureq::Agent, base: &str, relative: &str) -> Result<Vec<u8>,
     }
     let mut reply = agent.get(url).call().map_err(|error| match error {
         ureq::Error::StatusCode(code) => format!("패치 서버 응답 HTTP {code}"),
-        ureq::Error::Tls(_) | ureq::Error::Rustls(_) => "HTTPS 인증 또는 암호화 연결 실패".into(),
-        ureq::Error::Io(ref error) if error.kind() == std::io::ErrorKind::InvalidData => {
-            "HTTPS 인증 또는 암호화 연결 실패".into()
-        }
+        error if untrusted(&error) => UNTRUSTED.into(),
         ureq::Error::HostNotFound => "패치 서버 주소를 찾지 못했습니다".into(),
         ureq::Error::Timeout(_) => "HTTPS 패치 요청 시간이 초과됐습니다".into(),
         ureq::Error::TooManyRedirects => "패치 서버가 다른 주소로 이동을 요청했습니다".into(),
@@ -217,11 +252,11 @@ pub fn download(
     let fresh = out.with_file_name(temporary);
     let https = base
         .starts_with("https://")
-        .then(|| https_agent(base))
+        .then(|| https_agents(base))
         .transpose()?;
     let get = |relative: &str, kind: &str| {
         let result = match &https {
-            Some(agent) => get_https(agent, base, relative),
+            Some(agents) => get_https(agents, base, relative),
             None => get_http(base, relative),
         };
         result.map_err(|error| format!("{kind}: {error}"))

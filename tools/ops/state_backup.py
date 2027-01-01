@@ -31,6 +31,8 @@ import urllib.request
 from pathlib import Path
 
 MANIFEST = "manifest.json"
+# The server's default ops port and the one of the local test server.
+DEFAULT_HEALTH = "http://127.0.0.1:47901/health http://127.0.0.1:47951/health"
 FORMAT = "LOGH7-STATE-BACKUP-1"
 
 
@@ -42,10 +44,13 @@ def sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def server_running(url: str | None) -> bool:
+def server_running(urls: str | None) -> bool:
+    """True when any of the space-separated health URLs may have a server behind it."""
+    return any(answers(url) for url in (urls or "").split())
+
+
+def answers(url: str) -> bool:
     """Require a refused connection before allowing offline mutation; HTTP errors still mean a live listener."""
-    if not url:
-        return False
     try:
         # Windows loopback refusal can arrive just after two seconds.
         with urllib.request.urlopen(url, timeout=5):
@@ -119,9 +124,12 @@ def backup(args: argparse.Namespace) -> None:
     if accounts is not None:
         roots["accounts"] = accounts.parent
     files = []
+    # Named only when complete: a full disk or a crash leaves ``.partial``, which the next try replaces.
+    partial = out.with_name(out.name + ".partial")
+    shutil.rmtree(partial, ignore_errors=True)
     for group, entries in state_files(characters, world, session, accounts).items():
         for source, name in entries:
-            target = out / group / name
+            target = partial / group / name
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(source, target)
             files.append({"group": group, "name": name, "size": target.stat().st_size, "sha256": sha256(target)})
@@ -131,11 +139,15 @@ def backup(args: argparse.Namespace) -> None:
                 "roots": {k: str(v) for k, v in roots.items()}, "characters": characters.name, "files": files}
     if accounts is not None:
         manifest["accounts"] = accounts.name
-    (out / MANIFEST).write_text(json.dumps(manifest, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    (partial / MANIFEST).write_text(json.dumps(manifest, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    load(partial)
+    partial.rename(out)
     print(f"backup {out}: {len(files)} files")
 
 
 def load(archive: Path) -> dict:
+    if not (archive / MANIFEST).is_file():
+        raise SystemExit(f"not a finished backup (no {MANIFEST}): {archive}")
     manifest = json.loads((archive / MANIFEST).read_text(encoding="utf-8"))
     if manifest.get("format") != FORMAT:
         raise SystemExit(f"unsupported backup format: {manifest.get('format')}")
@@ -285,8 +297,8 @@ def restore_to(args: argparse.Namespace) -> None:
 
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="Offline backup/restore of the game server file state.")
-    parser.add_argument("--health", default="http://127.0.0.1:47951/health",
-                        help="ops health URL used to refuse a running server ('' to skip)")
+    parser.add_argument("--health", default=DEFAULT_HEALTH,
+                        help="ops health URLs (space-separated) used to refuse a running server ('' to skip)")
     commands = parser.add_subparsers(dest="command", required=True)
     take = commands.add_parser("backup")
     take.add_argument("--characters", required=True)

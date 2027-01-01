@@ -243,7 +243,9 @@ fn install(root: &Path, patch: &Path, entry: &Entry, state: &mut String) -> Resu
             .map_err(|_| "패치 상태를 기록하지 못했습니다".to_string())
     };
     record(&format!("{state}{PENDING}\n"))?;
-    fs::write(&destination, bytes).map_err(|_| "패치 파일을 쓰지 못했습니다")?;
+    fs::write(&destination, bytes).map_err(
+        |_| "패치 파일을 쓰지 못했습니다(게임이 켜져 있거나 파일이 읽기 전용일 수 있습니다)",
+    )?;
     record(state)
 }
 /// Windows에서는 백신·색인기 등이 상태 파일을 잠깐 열고 있으면 바꿔 넣기가 실패한다(2026-11-06 실측).
@@ -278,8 +280,13 @@ fn lock_installation(root: &Path) -> Result<fs::File, String> {
         .share_mode(0)
         .custom_flags(FILE_FLAG_DELETE_ON_CLOSE)
         .open(root.join(LOCK))
-        .map_err(|_| {
-            "다른 패치 작업이 진행 중이거나 설치 폴더의 잠금 파일에 접근할 수 없습니다".into()
+        .map_err(|error| {
+            const ERROR_ACCESS_DENIED: i32 = 5;
+            if error.raw_os_error() == Some(ERROR_ACCESS_DENIED) {
+                "게임 설치 폴더에 쓸 수 없습니다. Program Files가 아닌 폴더(예: C:\\Games\\LOGH7)로 게임을 복사하고 --setup이 만든 설정의 client_root를 그 폴더로 바꾸세요".into()
+            } else {
+                "다른 패치 작업이 진행 중이거나 설치 폴더의 잠금 파일에 접근할 수 없습니다".into()
+            }
         })
 }
 
