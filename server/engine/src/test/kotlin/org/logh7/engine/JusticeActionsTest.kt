@@ -201,6 +201,37 @@ class JusticeActionsTest {
             assertEquals(now+Justice.WOUND_SECONDS,hit.navigators.getValue("c").hull?.woundedUntil)
         }
     }
+    @Test fun custodyReleasesDetachedShipsSoTheUncommandedFleetActsAgain() {
+        val world=Galaxy(listOf(GalaxySystem(3,2487,4,"Home",2),GalaxySystem(4,2015,4,"Away",3)),listOf(
+            GalaxyBase(1049,2487,80,0,Capital.EMPIRE.baseName,0,20f,86400,0,0f,2f),
+            GalaxyBase(1177,2015,80,0,Capital.ALLIANCE.baseName,0,20f,86400,0,0f,2f)),
+            mapOf(Power.EMPIRE to 2487,Power.ALLIANCE to 2015))
+        val stack=UnitStack(32)
+        // Partial retreats leave outfits without members; only the delegated ship authority names a commander.
+        fun detachment(id:Int)=OutfitStock(id,2,OutfitKind.FLEET,1049,id*10,units=UnitInventory(mapOf(stack to 1)),supplies=900,
+            activeShips=ActiveShipUnits(listOf(ActiveShipUnit(id,stack,supplies=900))),position=OutfitPosition(2487))
+        val owned=stocks().let {it.copy(bases=it.bases+(1177 to PlanetStock(1177,3,0,0,0,0)),
+            outfits=mapOf(1 to detachment(1),2 to detachment(2)),
+            warehouses=mapOf(10 to OutfitWarehouse(10,2,OutfitKind.FLEET,1049,1),20 to OutfitWarehouse(20,2,OutfitKind.FLEET,1049,2)),
+            deploymentInitialized=true,nextShipId=3,
+            tacticalCommands=it.tacticalCommands.copy(authority=mapOf(1 to c.characterId,2 to b.characterId)))}
+        fun decide(s:PlanetStocks)=NpcStrategy.advance(session,world,mutableMapOf(),s,mutableListOf())
+        assertEquals(owned.outfits,decide(owned).outfits,"both detachments still have commanders")
+        val now=session.gameMillis/1000
+        val detained=assertNotNull(JusticeActions.detain(world,owned,accounts.toMutableMap(),c.characterId,CountryId(2),now))
+        val request=SocialRequest(StrategyActionRequest("c","c",c.characterId,Power.EMPIRE,1,Justice.DEFECT,0,8,identities=ids))
+        val defected=assertNotNull(SocialActions.evaluate(world,request,session,c,owned,accounts.values,accounts)
+            .also {assertNull(it.rejection)}.stocks)
+        for(s in listOf(detained,defected)) {
+            assertTrue(s.social.justice.detained(c.characterId))
+            assertEquals(mapOf(2 to b.characterId),s.tacticalCommands.authority,"other delegates keep their ships")
+            assertEquals(owned.outfits,s.outfits,"custody moves no ships or supplies")
+            assertTrue(TacticalAuthority.uncommanded(s.outfits.getValue(1),s))
+            val next=decide(s)
+            assertNotNull(next.outfits.getValue(1).strategy)
+            assertEquals(s.outfits.getValue(2),next.outfits.getValue(2))
+        }
+    }
     @Test fun aDefectorSwitchesSideLosesOfficesAndWaitsInTheOtherCapital() {
         val twoCapitals=Galaxy(listOf(GalaxySystem(3,2487,4,"Home",2),GalaxySystem(4,2015,4,"Away",3)),listOf(
             GalaxyBase(1049,2487,80,0,Capital.EMPIRE.baseName,0,20f,86400,0,0f,2f),

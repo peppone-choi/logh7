@@ -876,7 +876,10 @@ internal object NpcStrategy {
             val permitted=outfit.country !in session.eliminated && eligible(outfit,stocks) &&
                 (position.baseId==0 || owner?.let {it.country==outfit.country && it.camp==0}==true)
             if(!permitted) {
-                if(outfit.strategy!=null)setStrategy(outfit,outfit.strategy.expeditionBase?.let {
+                // A fleet held only by its berth keeps an unexpired wait; renewing it would save the world every tick.
+                val waiting=outfit.strategy?.let {it.expeditionBase!=null && it.destination==null &&
+                    !it.awaitingDockSupply && it.nextDecisionAt>now}==true && eligible(outfit,stocks)
+                if(outfit.strategy!=null && !waiting)setStrategy(outfit,outfit.strategy.expeditionBase?.let {
                     NpcStrategicState(now+21600,expeditionBase=it)
                 })
                 continue

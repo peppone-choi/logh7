@@ -208,13 +208,16 @@ class SocialActionsWireTest {
             assertEquals(1049, state.players.getValue("load-000").returnBase)
         }
     }
-    @Test fun successfulArrestRefreshesTheFormerFleetsDelegatedShipOnAnOpenBattlefield() {
+    @Test fun successfulArrestRefreshesTheFormerFleetsDelegatedShipOnAnOpenBattlefield() = arrestRefreshes(fleetCommander = 10002, aide = 10001)
+    @Test fun successfulArrestRefreshesADetachedOutfitThatOnlyTheArrestedCommanded() = arrestRefreshes(fleetCommander = 0, aide = 0)
+
+    private fun arrestRefreshes(fleetCommander: Int, aide: Int) {
         val state = State()
         val country = CountryId(2)
         val viewerAccount = "load-002"
         state.players = state.players + (viewerAccount to Navigator(1, 10002, Power.EMPIRE, 2015,
             1000, 1000, 1000, mode = 5, cpRecoveryAt = now))
-        val former = OutfitStock(1, 2, OutfitKind.FLEET, 1049, 10, commanderId = 10002, aideId = 10001,
+        val former = OutfitStock(1, 2, OutfitKind.FLEET, 1049, 10, commanderId = fleetCommander, aideId = aide,
             units = UnitInventory(mapOf(UnitStack(32) to 1)), position = OutfitPosition(2015))
         val hostile = OutfitStock(2, 3, OutfitKind.FLEET, 1177, 11, commanderId = 500,
             units = UnitInventory(mapOf(UnitStack(119) to 1)), position = OutfitPosition(2015))
@@ -254,7 +257,7 @@ class SocialActionsWireTest {
             assertTrue(state.stocks.social.justice.detained(10001))
             assertEquals(0, state.stocks.outfits.getValue(1).aideId)
             assertNull(state.stocks.tacticalCommands.authority[ship.id])
-            assertEquals(10002, commander(next(viewer, 0x033b)))
+            assertEquals(fleetCommander, commander(next(viewer, 0x033b)))
         }
     }
 
