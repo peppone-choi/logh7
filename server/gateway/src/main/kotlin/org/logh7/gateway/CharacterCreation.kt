@@ -369,6 +369,8 @@ class CharacterCreation(private val file: Path? = null, private val clock: Clock
                 }
             }
             Files.newBufferedWriter(temporary).use { properties.store(it, comments) }
+            // A carried character exists only here once the finished session restarts, so its bytes must reach the disk first.
+            java.nio.channels.FileChannel.open(temporary, java.nio.file.StandardOpenOption.WRITE).use { it.force(true) }
             Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
         } finally { Files.deleteIfExists(temporary) }
     }

@@ -218,6 +218,93 @@ class TacticalGroundOperationsTest {
         }
     }
 
+    @Test fun separateOutfitsLandingAtTheSameSecondShareTheThirtySlotLimit() {
+        val s=state(defenders=29)
+        val own=s.stocks.outfits.getValue(1)
+        val ships=ActiveShipUnits(own.activeShips!!.values.filter {it.id==4}.map {it.copy(id=14)})
+        val troops=ActiveGroundUnits(listOf(ActiveGroundUnit(15,UnitStack(0),carrier=14)))
+        val wing=own.copy(id=2,warehouseId=20,commanderId=10001,activeShips=ships,activeGround=troops,
+            units=UnitInventory(ships.quantities(),troops.quantities()))
+        s.players=s.players+("wing" to s.players.getValue("pilot").copy(characterId=10001))
+        s.stocks=s.stocks.copy(outfits=s.stocks.outfits+(2 to wing),
+            warehouses=s.stocks.warehouses+(20 to OutfitWarehouse(20,2,OutfitKind.FLEET,1000,2)))
+        val before=s.stocks
+        // The first accepted landing reserves the last berth for every allied outfit.
+        val both=session.copy(participants=session.participants+("wing" to Participant(Power.EMPIRE,false,true,"other")))
+        assertNotNull(accept(s,Navigation(galaxy,s.nav,NavigationPolicy()),production(s),request(ids=listOf(4))).player)
+        val reserved=s.stocks
+        val p=production(s)
+        val refused=TacticalGroundOperations.accept(NavigationRequest("wing",10001,Power.EMPIRE,"other",1,shipKind=0,
+            tacticalGround=TacticalGroundCommand(TacticalGroundAction.DEPLOY,listOf(14))),both,galaxy,
+            Navigation(galaxy,s.nav,NavigationPolicy()),p,p.snapshot(1)!!,s.commit,24)
+        assertEquals(NavigationRejection.GRID,refused.rejection)
+        assertEquals(reserved,s.stocks)
+        // An older overbooked save with equal times resolves by carrier ID, whatever the outfit order is.
+        fun order(character:Int,carrier:Int)=TacticalGroundOrder(TacticalGroundAction.DEPLOY,character,2487,carrier,1000,now,now+600)
+        val booked=before.outfits.mapValues {(id,o)->o.copy(activeGround=ActiveGroundUnits(o.activeGround!!.values.map {
+            if(it.carrier==4 || it.carrier==14)it.copy(order=order(if(id==1)10000 else 10001,it.carrier)) else it
+        }))}
+        for(outfits in listOf(booked,booked.entries.reversed().associate {it.toPair()})) {
+            val events=mutableListOf<TacticalGroundResult>()
+            val after=TacticalGroundOperations.advance(both.copy(gameMillis=(now+600)*1000),galaxy,s.players,
+                before.copy(outfits=outfits),events)
+            assertEquals(listOf(4 to false,14 to true),events.map {it.order.carrier to it.cancelled})
+            val landed=after.outfits.values.flatMap {it.activeGround!!.values}
+            assertEquals(30,landed.count {it.base==1000})
+            assertEquals(ActiveGroundUnit(15,UnitStack(0),carrier=14),landed.single {it.id==15})
+        }
+    }
+
+    @Test fun withdrawalNeedsItsCarrierStillAnchoredButNotTheBasesOwner() {
+        for(change in listOf("sunk","cast off","fleet left","base lost")) {
+            val s=state()
+            val own=s.stocks.outfits.getValue(1)
+            val ashore=ActiveGroundUnits(own.activeGround!!.values.map {
+                if(it.carrier==1)it.copy(carrier=0,base=1000,origin=1) else it
+            })
+            s.stocks=s.stocks.copy(outfits=mapOf(1 to own.copy(activeGround=ashore)))
+            assertNotNull(accept(s,Navigation(galaxy,s.nav,NavigationPolicy()),production(s),
+                request(TacticalGroundAction.WITHDRAW)).player,change)
+            val waiting=s.stocks.outfits.getValue(1)
+            s.stocks=when(change) {
+                "sunk"->s.stocks.copy(outfits=mapOf(1 to TacticalLosses.apply(waiting,1,300)))
+                "cast off"->s.stocks.copy(outfits=mapOf(1 to waiting.copy(activeShips=ActiveShipUnits(
+                    waiting.activeShips!!.values.map {if(it.id==1)it.copy(posture=null) else it}))))
+                "fleet left"->s.stocks.copy(outfits=mapOf(1 to waiting.copy(position=OutfitPosition(2488))))
+                else->s.stocks.copy(bases=s.stocks.bases+(1000 to PlanetStock(1000,3,0,0,0,0)))
+            }
+            if(change=="sunk")assertEquals(0,s.stocks.outfits.getValue(1).activeShips!!.values.single {it.id==1}.boats)
+            val events=mutableListOf<TacticalGroundResult>()
+            val after=TacticalGroundOperations.advance(session.copy(gameMillis=(now+600)*1000),galaxy,s.players,s.stocks,events)
+            assertEquals(change!="base lost",events.single().cancelled,change)
+            val troops=after.outfits.getValue(1).activeGround!!.values.filter {it.id in 2..3}
+            assertEquals(2,troops.size,change)
+            assertTrue(troops.all {it.order==null && it.strength==1000 &&
+                if(change=="base lost")it.carrier==1 && it.base==0 else it.carrier==0 && it.base==1000},change)
+            assertEquals(after,TacticalGroundOperations.advance(session.copy(gameMillis=(now+700)*1000),galaxy,s.players,after,events))
+            assertEquals(1,events.size,change)
+        }
+    }
+
+    @Test fun anEndedSessionCancelsPendingLandingsAndWithdrawalsWithoutMovingTroops() {
+        for(action in listOf(TacticalGroundAction.DEPLOY,TacticalGroundAction.WITHDRAW)) {
+            val s=state()
+            if(action==TacticalGroundAction.WITHDRAW) {
+                val own=s.stocks.outfits.getValue(1)
+                s.stocks=s.stocks.copy(outfits=mapOf(1 to own.copy(activeGround=ActiveGroundUnits(own.activeGround!!.values.map {
+                    if(it.carrier==1)it.copy(carrier=0,base=1000,origin=1) else it
+                }))))
+            }
+            val before=s.stocks.outfits.getValue(1).activeGround
+            assertNotNull(accept(s,Navigation(galaxy,s.nav,NavigationPolicy()),production(s),request(action)).player)
+            val events=mutableListOf<TacticalGroundResult>()
+            val ended=session.copy(gameMillis=(now+600)*1000,ended=SessionEnd(EndReason.TIME_LIMIT,emptySet(),now+600))
+            val after=TacticalGroundOperations.advance(ended,galaxy,s.players,s.stocks,events)
+            assertTrue(events.single().cancelled)
+            assertEquals(before,after.outfits.getValue(1).activeGround)
+        }
+    }
+
     @Test fun carrierMustStillShareTheCommandersBattleCamp() {
         val s=state()
         val before=s.stocks
