@@ -95,4 +95,33 @@ class ReturnBaseTest {
         assertEquals(selected, nav.apply(request, session).player)
         assertEquals(selected, nav.apply(request, session, captured).player)
     }
+
+    @Test fun basesWithoutACountryOwnerAreNeitherReturnTargetsNorDefeatShelters() {
+        for(owner in listOf(Allegiance.Neutral,Allegiance.Pirates,Allegiance.Unspecified,Allegiance.Independent(10001))) {
+            val stocks=PlanetStocks(1,0,mapOf(1048 to PlanetStock(1048,owner,0,0,0,0),
+                2015 to PlanetStock(2015,2,0,0,0,0)))
+            val nav=Navigation(galaxy,Store(),NavigationPolicy())
+            val before=assertNotNull(nav.apply(request,session,stocks).player)
+            assertEquals(NavigationRejection.ACCESS,nav.apply(request.copy(returnBase=1048),session,stocks).rejection,"$owner")
+            assertEquals(before,nav.snapshot(1).getValue("pilot"))
+            val returned=FlagshipRecovery.defeated(before.copy(returnBase=1048,originBase=1048),100,galaxy,stocks)
+            assertEquals(2015,returned.baseId,"$owner")
+            assertEquals(0,returned.returnBase)
+        }
+    }
+
+    @Test fun anIndependentRulerReturnsOnlyToTheirOwnBase() {
+        val stocks=PlanetStocks(1,0,mapOf(1048 to PlanetStock(1048,Allegiance.Independent(10000),0,0,0,0),
+            2015 to PlanetStock(2015,Allegiance.Independent(10001),0,0,0,0)))
+        val store=Store()
+        val created=assertNotNull(Navigation(galaxy,store,NavigationPolicy()).apply(request,session).player)
+        store.data=mapOf("pilot" to created.copy(country=null))
+        val nav=Navigation(galaxy,store,NavigationPolicy())
+        val independent=request.copy(country=null)
+        val alone=session.copy(participants=session.participants.mapValues {(_,member)->member.copy(country=null)})
+        val selected=assertNotNull(nav.apply(independent.copy(returnBase=1048),alone,stocks).player)
+        assertEquals(1048,selected.returnBase)
+        assertEquals(NavigationRejection.ACCESS,nav.apply(independent.copy(returnBase=2015),alone,stocks).rejection)
+        assertEquals(1048,FlagshipRecovery.defeated(selected,100,galaxy,stocks).baseId)
+    }
 }
