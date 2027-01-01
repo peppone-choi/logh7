@@ -15,7 +15,7 @@ internal class UnitProduction(private val galaxy: Galaxy, private val policy: Un
     private val policyEconomy: PlanetEconomyPolicy, private val maximumStock: Int,
     private val countries:CountryCatalog?=null) {
     data class Line(val unit: ProductionUnit, val batch: Int)
-    private val names = mapOf("ギンヌンガガプ" to "ギンヌンガガガブ", "テルモピュレー" to "テルモビュレー",
+    internal val names = mapOf("ギンヌンガガプ" to "ギンヌンガガガブ", "テルモピュレー" to "テルモビュレー",
         "ラヴンストラップ" to "ラブンストラップ", "タフテ・ジャムシード" to "タフテ・ジャムジード", "アパダナ" to "アバダナ",
         "ピエヴェッタ" to "ビエヴェッタ", "ボルゲーゼ" to "ボルケーゼ", "ニーダー・ヴィンディンゲ" to "ニーダーヴィンデンボルン",
         "パルテンキルヒェン" to "ヴァルテンキルヒェン", "イーヴァルディ" to "イーヴァンルディ", "カパール" to "カバール",
