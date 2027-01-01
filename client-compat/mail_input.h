@@ -14,7 +14,7 @@ static constexpr wchar_t mailTextNotice[]=L"편지를 보내지 않았습니다.
 static constexpr wchar_t mailRecipientNotice[]=L"편지를 보내지 않았습니다. 지금 편지를 받을 사람이 없습니다. 받는 이를 다시 선택해 주세요.";
 static constexpr wchar_t mailRequestNotice[]=L"편지를 보내지 못했습니다. 작성한 내용은 그대로 있습니다. 잠시 뒤 다시 보내 주세요.";
 static constexpr wchar_t mailClosedNotice[]=L"편지 창이 바뀌어 전달 여부를 확인하지 못했습니다. 보낸 편지함을 확인해 주세요.";
-static constexpr wchar_t mailRepeatedNotice[]=L"이미 전달된 편지입니다. 다시 보내지 않았습니다.";
+static constexpr wchar_t mailRepeatedNotice[]=L"이미 전달된 편지입니다. 또 보내려면 글을 조금 바꿔 주세요.";
 static constexpr wchar_t messengerTextNotice[]=L"메신저 글을 보내지 않았습니다. 511자까지 쓸 수 있으며 지원하지 않는 문자는 보낼 수 없습니다.";
 // New-mail mark (user decision 2026-11-01: the CD has no closed-mailbox notice, so the DLL marks the HUD). The server
 // pushes the whole personal inbox on every delivery; the native list (world+0x457770 count, 0x75c records from
