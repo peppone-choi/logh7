@@ -87,11 +87,13 @@ class Handshake(key: ByteArray = ByteArray(16).also { SecureRandom().nextBytes(i
     fun send(body: ByteArray, clearHeader: Int? = null): ByteArray = sendAll(listOf(body), clearHeader)
     fun sendAll(bodies: List<ByteArray>, clearHeader: Int? = null): ByteArray = stageAll(bodies, clearHeader).bytes
 
+    /** Told before [stageAll] refuses a batch because the peer has left too many unsent. */
+    internal var onPendingLimit: () -> Unit = {}
     internal fun plain(bytes: ByteArray) = OutboundBatch(this, null, bytes)
     internal fun stageAll(bodies: List<ByteArray>, clearHeader: Int? = null): OutboundBatch {
         check(state == State.ESTABLISHED)
         require(bodies.isNotEmpty()) { "Empty encrypted batch" }
-        check(stages.size < MAX_PENDING_BATCHES) { "Too many pending encrypted writes" }
+        if (stages.size >= MAX_PENDING_BATCHES) { onPendingLimit(); error("Too many pending encrypted writes") }
         var candidate = stages.values.lastOrNull()?.candidate ?: committed
         val output = java.io.ByteArrayOutputStream()
         for (body in bodies) {

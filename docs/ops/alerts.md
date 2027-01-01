@@ -34,7 +34,10 @@
 | `LOGH7TickLagHigh` | 틱 처리 지연 p99 > 2초 5분 | warning |
 | `LOGH7CaptureNearLimit` | 캡처가 보존 한도의 90% 초과 30분 | warning |
 | `LOGH7AuditLogLarge` | 운영 감사 로그 > 1 GiB 1시간 | warning |
-| `LOGH7NotificationOverflow` | 10분 안에 알림 대기열 넘침으로 끊긴 클라이언트 1명 이상 | warning |
+| `LOGH7PlanetStockFileNearLimit` | 재고 파일이 저장 상한의 70% 초과 10분 | warning |
+| `LOGH7NavigationFileNearLimit` | 항행 파일이 저장 상한의 70% 초과 10분 | warning |
+| `LOGH7SessionJournalLarge` | 세션 저널이 세 구간(96 MiB) 초과 3시간 | warning |
+| `LOGH7NotificationOverflow` | 10분 안에 알림 대기열이나 미전송 출력(알림·응답·갱신) 넘침으로 끊긴 클라이언트 1명 이상 | warning |
 
 이번에 추가한 지표는 다음 여섯 종이다.
 - `logh7_engine_state{state=...}`: starting·running·storage_failed·stopped 중 현재 상태만 1이다. `engine_up`은 시작 중·정지·저장 실패에서 모두 0이라, 저장 실패 경보는 이 상태로만 판정한다(Codex 검토).
@@ -82,12 +85,23 @@
 | 컨테이너 표준 출력 로그 | Compose `json-file` 10 MB × 3 (기존) | — |
 | 패킷 캡처(`LOGH7_CAPTURE_DIR`) | `CaptureRetention`: 72시간(`LOGH7_CAPTURE_RETENTION_HOURS`)·512 MiB(`LOGH7_CAPTURE_MAX_MB`), 시작 시와 10분마다 정리 | `logh7_capture_bytes`·`_limit_bytes`·`_removed_files_total`, `LOGH7CaptureNearLimit` |
 | 실행 중 백업 | `LOGH7_BACKUP_KEEP`(기본 48, 기존) | 백업 지연·실패 경보 |
+| 세션 저널 | 지금 구간과 바로 앞 구간만([구간 한도](../server/session-persistence.md#파일과-한도)) | `logh7_session_journal_bytes`·`_limit_bytes`, `LOGH7SessionJournalLarge` |
 | 운영 감사 로그 | 자동 삭제 없음(감사 기록이라 지우지 않음) | `logh7_audit_file_bytes`, `LOGH7AuditLogLarge` |
 
 - 캡처에는 키 교환까지 담겨서 로그인 내용을 복호화할 수 있다. 진단할 때만 켠다. 기본 Compose는 캡처를 켜지 않는다.
 - 연결 하나의 파일 묶음(`.tsv`·두 `.bin`)은 함께 지운다. 먼저 보존 시간을 넘은 묶음을 지우고, 그래도 한도를 넘으면 오래된 묶음부터 지운다. 60초 안에 쓰인 묶음은 진행 중인 연결로 보고 남긴다.
 - `logh7_capture_bytes`는 마지막 정리 때 잰 값이다(최대 10분 늦다).
 - 로컬 실서버에서 5일 된 캡처가 시작 정리로 지워진 것과 지표를 확인했다.
+
+### 월드 저장 파일의 크기 (2027-01-01)
+
+서버는 재고 파일(`stocks.tsv`)이나 항행 파일(`navigation.tsv`)이 32,000,000바이트를 넘으면 저장하지 않고 월드를 멈춘다. 읽기와 쓰기 상한은 같다. `/metrics`는 지금 쓰는 파일만 잰다. 월드 디렉터리를 쓰면 `CURRENT`가 가리키는 슬롯이다.
+
+- 지표: `logh7_planet_stock_file_bytes`·`_limit_bytes`, `logh7_navigation_file_bytes`·`_limit_bytes`. 파일이 아직 없으면 내보내지 않는다.
+- 실측(80성계·287거점, 부대 264개·함정 1,200척의 기본 배치): 재고 파일 0.07 MB, 인물 2,000명의 전략·전술 기록까지 더하면 0.35 MB다. 행 수 한도인 부대 1,000개·함정 45,360척이면 1.4 MB, 모두 전투 중이면 9.9 MB다.
+- 항행 파일은 인물 2,000명이 모두 정박 중이면 0.38 MB, 모두 32개 경유점으로 이동하는 전투 중이면 1.1 MB다.
+- 경보가 울리면 상한을 올린 릴리스로 바꾼다. 상한보다 큰 파일은 이전 릴리스가 읽지 못한다.
+- `LOGH7SessionJournalLarge`는 옛 구간이 지워지지 않는다는 뜻이다. 저장은 계속된다. 옛 형식의 큰 저널을 처음 옮길 때는 접속이 없으면 약 2시간 20분까지 한도를 넘을 수 있다.
 
 ## 실제 주입 시험(CI `game-alerts`)
 

@@ -327,7 +327,7 @@ internal class PlanetProduction(private val galaxy: Galaxy, private val store: P
         require(next.outfits.values.all { outfit -> outfit.position?.let { position ->
             position.baseId == 0 || galaxy.bases.single { it.id == position.baseId }.grid == position.grid
         } != false }) { "Outfit position differs from its current base" }
-        return detached(TransportActions.settleCargo(next,cargoBaseline))
+        return detached(TacticalCommandState.withoutGoneUnits(TransportActions.settleCargo(next,cargoBaseline)))
     }
     fun publishCommitted(expected: PlanetStocks, next: PlanetStocks) {
         check(current === expected)

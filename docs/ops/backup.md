@@ -134,6 +134,7 @@ PR #307(main `b4625ee5`)이 국가별 직위·수도를 담는 창고 형식 `LO
 `LOGH7_BACKUP_DIR`을 주면 서버가 멈추지 않고 백업한다. 복사는 월드 액터의 `Quiesce` 명령으로 커밋 사이에서만 일어난다. 모든 저장소는 원자적 교체나 액터만 쓰는 저널 덧붙이기로 기록하므로, 이 복사본은 커밋 사이에서 강제 종료한 상태와 같다. 해시와 매니페스트는 액터가 다시 돌기 시작한 뒤 계산한다. 다 끝나야 `.partial`을 `state-YYYYMMDD-HHMMSS`로 이름 바꾼다. 형식은 `state_backup.py`의 `LOGH7-STATE-BACKUP-1`이고 `"live": true`가 붙는다. 그래서 `verify`·`restore`·`export`·`prune`을 그대로 쓴다.
 
 - 주기: `LOGH7_BACKUP_INTERVAL_MINUTES`(0 또는 없음 = 수동만). 보존 개수는 `LOGH7_BACKUP_KEEP`(기본 48)이다. 오래된 실행 중 백업은 서버가 지운다.
+- 크기: 세션 저장소는 저널 두 구간과 checkpoint 두 개까지다. 백업 하나에 세션마다 최대 약 65 MiB가 들어가므로 보존 개수를 곱해 백업 디스크를 정한다. 백업본의 구간과 checkpoint는 짝이 맞는 한 묶음이며 일부만 복원하지 않는다.
 - 수동: `/admin`의 「지금 백업」 버튼 또는 `POST /commands/backup`(감사 `BACKUP` 요청·결과 두 줄).
 - 감시: `/metrics`의 `logh7_backup_last_success_seconds`(마지막 성공 시각, 처음엔 0). `time() - 이 값`이 주기의 2배를 넘으면 경보를 낸다(RPO 감시). `/admin`에도 마지막 백업 시각을 보인다.
 
@@ -232,6 +233,8 @@ PR #307(main `b4625ee5`)이 국가별 직위·수도를 담는 창고 형식 `LO
 ```powershell
 python tools/ops/server_release.py --health http://127.0.0.1:47901/health rollback --releases E:/logh7-releases --session E:/logh7-state/alpha/session --session E:/logh7-state/beta/session --accounts E:/logh7-state/accounts.properties --account-fame E:/logh7-state/account-fame.properties
 ```
+
+세션 검사는 `session.checkpoint`, `session.checkpoint.previous`와 모든 `session.journal*` 구간을 읽는다. 구간이 나뉜 저장은 형식 4를 읽는 릴리스만 받는다. 새 구간 파일은 있지만 전환이 끝나지 않은 저장도 이전 릴리스로의 전환을 거부한다. checkpoint 프레임은 형식 4를 읽는 릴리스에서 16 MiB, 그 이전 릴리스와 저널 기록은 8 MiB까지 받는다. `--world`와 `--characters` 검사는 재고·항행 파일이 대상 릴리스의 상한(상수가 없으면 4,000,000바이트)을 넘어도 거부한다. [구간과 되돌리기 제한](../server/session-persistence.md#옛-저장과-되돌리기).
 
 캐릭터·월드·DB를 함께 쓰는 배포에는 앞 절의 검사 옵션도 추가한다. 거부되면 활성·이전 릴리스 기록을 유지한다. 전환 검사는 저장 형식과 프레임 무결성을 다룬다. 전환 뒤 세션 규칙 일치와 명령 재생 성공은 별도 기동 검사로 확인한다. 공통 평판은 각 월드 백업에 들어 있지 않으므로 전체 복구 지점을 만들 때 함께 보관한다. [다중 세션의 보존 범위](multiple-sessions.md).
 
