@@ -42,6 +42,7 @@ fun main() {
     val accounts = accountPath?.let {
         org.logh7.gateway.FileAccounts(it, reserveRemovedNames = registrationPort != null).also { file -> file.names() }
     }
+    val inquiries = accountPath?.let { PlayerInquiries.beside(it) }
     val runtimes=ArrayDeque<AutoCloseable>()
     fun closeAll()=synchronized(runtimes) {
         var failure:Throwable?=null
@@ -61,10 +62,10 @@ fun main() {
         val worldIdentities=mutableSetOf<String>()
         sessions.forEach {
             it.stateDirectory?.let(java.nio.file.Files::createDirectories)
-            runtimes.addFirst(startGameRuntime(it.environment,directory,it.id,it.name,accounts,fame,worldIdentities,jev,dialogue))
+            runtimes.addFirst(startGameRuntime(it.environment,directory,it.id,it.name,accounts,fame,worldIdentities,jev,dialogue,inquiries))
         }
         if (registrationPort != null) {
-            runtimes.addFirst(startPlayerRegistration(registrationPort, checkNotNull(accounts)))
+            runtimes.addFirst(startPlayerRegistration(registrationPort, checkNotNull(accounts), inquiries = inquiries))
             println("LOGH7 player registration API: 127.0.0.1:$registrationPort")
         }
         Runtime.getRuntime().addShutdownHook(Thread {closeAll()})
@@ -76,7 +77,7 @@ internal fun startGameRuntime(environment:RuntimeEnvironment,lobby:org.logh7.gat
     sessionId:Int=1,sessionName:String=org.logh7.protocol.LobbyMessages.LOCAL_SESSION_NAME,
     sharedAccounts:org.logh7.gateway.FileAccounts?=null,accountFame:org.logh7.gateway.FameLedger?=null,
     worldIdentities:MutableSet<String> = mutableSetOf(),jev:JevNpcTargeting?=null,
-    npcDialogue:org.logh7.gateway.NpcCombatDialogue?=null):AutoCloseable {
+    npcDialogue:org.logh7.gateway.NpcCombatDialogue?=null,inquiries:PlayerInquiries?=null):AutoCloseable {
     fun port(name:String,default:Int):Int {
         val value=environment[name]?.let {it.toIntOrNull() ?: error("$name must be an integer port")} ?: default
         require(value in 1..65535) {"$name must be in 1..65535"}
@@ -264,6 +265,7 @@ internal fun startGameRuntime(environment:RuntimeEnvironment,lobby:org.logh7.gat
             maintenanceStateFile=maintenanceStateFile(sessionDirectory,
                 environment["LOGH7_WORLD_STATE_DIR"]?.let { Path.of(it) },characterFile))
         resources.addFirst(gateway)
+        inquiries?.watchConnections { gateway.playerConnections().values }
         val audit = environment["LOGH7_OPS_AUDIT_FILE"]?.let { OpsAudit.open(Path.of(it)) }
         if (audit != null) resources.addFirst(audit)
         // LOGH7_OPS_TOKEN_FILE suits container secrets; a trailing newline in the file is not part of the token.
@@ -377,7 +379,7 @@ internal fun startGameRuntime(environment:RuntimeEnvironment,lobby:org.logh7.gat
                 override fun set(account: String, password: String) =
                     org.logh7.gateway.FileAccounts.validName(account) && org.logh7.gateway.FileAccounts.validPassword(password) && run { file.set(account, password); true }
                 override fun remove(account: String) = file.remove(account)
-            } },accountSanctions = accountFile?.let(::accountSanctionAdmin))
+            } },accountSanctions = accountFile?.let(::accountSanctionAdmin),playerInquiries = inquiries)
         resources.addFirst(ops)
         val bindAddress = environment["LOGH7_BIND_ADDRESS"] ?: "127.0.0.1"
         gateway.start(gamePort = gamePort, updatePort = updatePort, bindAddress = bindAddress, sessionPort = sessionPort, sessionAddress = environment["LOGH7_SESSION_ADDRESS"] ?: bindAddress,

@@ -60,8 +60,9 @@ def server_running(url: str | None) -> bool:
 
 
 def account_files(accounts: Path) -> list[tuple[Path, str]]:
-    """The account file and the operator sanctions the server keeps beside it, as far as they exist."""
-    return [(p, p.name) for p in (accounts, accounts.with_name(accounts.name + ".sanctions")) if p.is_file()]
+    """The account file and the sanctions and player inquiries the server keeps beside it, as far as they exist."""
+    return [(p, p.name) for p in (accounts, *(accounts.with_name(accounts.name + end) for end in (".sanctions", ".inquiries")))
+            if p.is_file()]
 
 
 def state_files(characters: Path, world: Path, session: Path, accounts: Path | None = None) -> dict[str, list[tuple[Path, str]]]:
