@@ -31,7 +31,8 @@ class CharacterCreation(private val file: Path? = null, private val clock: Clock
     private val worldOccupiedOriginals: () -> Set<Long> = { emptySet() },
     private val worldGeneratedIdFloor: () -> Long = { 10_000L },
     private val lotteryOpen: () -> Boolean = { true },
-    private val replacementCountryAllowed: (String, CountryId?) -> Boolean = { _, _ -> true }) {
+    private val replacementCountryAllowed: (String, CountryId?) -> Boolean = { _, _ -> true },
+    private val countryEliminated: (CountryId) -> Boolean = { false }) {
     companion object {
         fun originalDefinitions()=OriginalCharacterMessages.localCandidates.map { candidate ->
             val data=KoreanDisplayNames.original(candidate.character)
@@ -76,6 +77,7 @@ class CharacterCreation(private val file: Path? = null, private val clock: Clock
     private val applicationSelections = mutableMapOf<String, CountrySelection>()
     private val berthHoldUntil = mutableMapOf<Int, Long>()
     private var deadline = 0L
+    private var settlementFailed = false
     private val originalIds=originals.map {it.character.id}.toSet()
     init {
         require(lotteryWindowMillis in 1..3_600_000)
@@ -298,9 +300,13 @@ class CharacterCreation(private val file: Path? = null, private val clock: Clock
         val accounts = applications.keys.toMutableList().also { java.util.Collections.shuffle(it, random) }
         for (account in accounts) {
             if (account in winners) continue
-            val id = applications.getValue(account).firstOrNull { it !in unavailable } ?: continue
-            val character=roster.getValue(id).character
             val selection=applicationSelections[account]
+            // A winner whom admission would refuse for its country would hold the original all session without ever entering.
+            val id = applications.getValue(account).firstOrNull { it !in unavailable &&
+                (selection?.country ?: CountryId(roster.getValue(it).character.power)).let { country ->
+                    !countryEliminated(country) && canRegisterIn(account, country)
+                } } ?: continue
+            val character=roster.getValue(id).character
             val style=selection?.shipStyle ?: styles.getValue(character.power)
             // The hero keeps its own model unless the chosen style differs; then the same-type model of that style.
             val kind=if(style==ShipStyleId.fromLegacy(character.power))character.shipKind else Flagships.forType(style.nativePower,character.shipType).kind
@@ -321,7 +327,15 @@ class CharacterCreation(private val file: Path? = null, private val clock: Clock
                 holds[id.toInt()]=Math.addExact(now,lotteryWindowMillis)
             unavailable.add(id)
         }
-        save(winners, emptyMap(), 0, emptyMap(), holds=holds)
+        try { save(winners, emptyMap(), 0, emptyMap(), holds=holds) }
+        catch (failure: java.io.IOException) {
+            // Lookups on the world actor also settle the lottery. Keep the applications for the next lookup
+            // instead of reporting this file's failure as a failed world commit.
+            if (!settlementFailed) System.err.println("original lottery settlement deferred: ${failure.javaClass.simpleName}")
+            settlementFailed = true
+            return
+        }
+        settlementFailed = false
         berthHoldUntil.clear();berthHoldUntil.putAll(holds)
         registered.clear(); registered.putAll(winners); applications.clear(); applicationSelections.clear(); deadline = 0
         println("original lottery resolved assigned=${accounts.count { it in winners }}")
