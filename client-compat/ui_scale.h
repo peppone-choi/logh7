@@ -1,6 +1,7 @@
 // Whole-screen UI scale for the game screen (user decision 2026-11-07, option B). Author: Peppone Choi.
 #pragma once
 #include <imm.h>
+#include "ui_scale_data.h"
 #pragma comment(lib, "imm32.lib")
 
 // The native game HUD is consistent only when render size == stored client size (ratio 1):
@@ -16,31 +17,6 @@
 struct UiScale { bool active = false; float x = 1, y = 1; };
 static UiScale uiScale;
 
-static float uiScaleSetting(int viewHeight) {
-    char text[16] = {};
-    DWORD length = GetEnvironmentVariableA("LOGH7_UI_SCALE", text, sizeof(text));
-    if (length && length < sizeof(text) && _stricmp(text, "auto")) {
-        float value = static_cast<float>(atof(text));
-        return value >= 1 && value <= 4 ? value : 1;
-    }
-    return viewHeight > 1080 ? viewHeight / 1080.0f : 1;
-}
-// Render size for a game-screen view; returns false when no scaling applies.
-// The render keeps at least 800x600 (the client's smallest screen size), which also satisfies the
-// HUD overlay helpers (hudFrame: 743x600), so a large fixed scale is reduced instead of failing.
-static bool uiScaleRender(int viewWidth, int viewHeight, int& width, int& height) {
-    float scale = uiScaleSetting(viewHeight);
-    if (viewWidth > 0 && viewHeight > 0) {
-        if (scale > viewWidth / 800.0f) scale = viewWidth / 800.0f;
-        if (scale > viewHeight / 600.0f) scale = viewHeight / 600.0f;
-    }
-    if (scale <= 1.001f) return false;
-    const int scaledWidth = static_cast<int>(viewWidth / scale + 0.5f), scaledHeight = static_cast<int>(viewHeight / scale + 0.5f);
-    if (scaledWidth < 800 || scaledHeight < 600) return false; // width/height keep the view size
-    width = scaledWidth;
-    height = scaledHeight;
-    return true;
-}
 // After 004ea460 stored the view client: keep the render size and ratio 1, remember the scale.
 static void uiScaleApply(void* app, int viewWidth, int viewHeight, bool scaled) {
     const int width = at<int>(app, 0x2a3d8), height = at<int>(app, 0x2a3dc);
@@ -58,8 +34,7 @@ static void uiScaleReset() { uiScale = {}; }
 static LPARAM uiScaleMouse(UINT message, LPARAM lParam) {
     if (!uiScale.active || message < WM_MOUSEFIRST || message > WM_MOUSELAST || message == WM_MOUSEWHEEL ||
         message == WM_MOUSEHWHEEL) return lParam;
-    const int x = static_cast<short>(LOWORD(lParam)), y = static_cast<short>(HIWORD(lParam));
-    return MAKELPARAM(static_cast<short>(x / uiScale.x), static_cast<short>(y / uiScale.y));
+    return uiScaleMousePoint(lParam, uiScale.x, uiScale.y);
 }
 
 // 00500b70 converts the raw GUI cursor with ScreenToClient(app+0x2a5ec), not necessarily the view handle.
@@ -70,8 +45,8 @@ static bool uiScaledView(HWND window) {
 static bool uiScaledChild(HWND window) {
     return uiScale.active && window && (GetWindowLongA(window, GWL_STYLE) & WS_CHILD) && GetParent(window) == lobbyViewWindow();
 }
-static int uiScaleX(int value) { return static_cast<int>(value * uiScale.x + (value >= 0 ? 0.5f : -0.5f)); }
-static int uiScaleY(int value) { return static_cast<int>(value * uiScale.y + (value >= 0 ? 0.5f : -0.5f)); }
+static int uiScaleX(int value) { return uiScaleForward(value, uiScale.x); }
+static int uiScaleY(int value) { return uiScaleForward(value, uiScale.y); }
 
 static decltype(&ScreenToClient) realScreenToClient = nullptr;
 static decltype(&ClientToScreen) realClientToScreen = nullptr;
@@ -83,8 +58,8 @@ static decltype(&CreateWindowExA) realCreateWindowExA = nullptr;
 static BOOL WINAPI scaledScreenToClient(HWND window, LPPOINT point) {
     BOOL result = realScreenToClient(window, point);
     if (result && point && uiScaledView(window)) {
-        point->x = static_cast<LONG>(point->x / uiScale.x);
-        point->y = static_cast<LONG>(point->y / uiScale.y);
+        point->x = uiScaleInverse(point->x, uiScale.x);
+        point->y = uiScaleInverse(point->y, uiScale.y);
     }
     return result;
 }
@@ -187,8 +162,33 @@ static bool patchImport(const char* module, const char* name, void* replacement,
     }
     return false;
 }
+// These three GetClientRect(app+0x2a5ec) results are compared with the render-coordinate cursor: map edge scroll
+// (004f7a85), map drag centre (004f7b86) and "cursor inside the view" (00500e1c). With the real view size the right and
+// bottom edges were never reached and another monitor counted as inside. The other callers (frame border, render/client
+// ratio, aspect) need the real size, so only these calls change. Each is the six-byte call dword ptr [0x66b630], stdcall.
+static constexpr unsigned uiScaleClientCalls[] = {0x4f7a85, 0x4f7b86, 0x500e1c};
+static constexpr BYTE uiScaleClientExpected[] = {0xff, 0x15, 0x30, 0xb6, 0x66, 0x00};
+static BOOL WINAPI renderClientRect(HWND window, LPRECT rect) {
+    auto app = *reinterpret_cast<BYTE**>(0x7c1b4c);
+    if (rect && app && uiScaledView(window)) {
+        *rect = {0, 0, at<int>(app, 0x2a3d8), at<int>(app, 0x2a3dc)};
+        return TRUE;
+    }
+    return GetClientRect(window, rect);
+}
+static bool installUiScaleClientCalls() {
+    for (unsigned address : uiScaleClientCalls)
+        if (memcmp(reinterpret_cast<void*>(address), uiScaleClientExpected, sizeof(uiScaleClientExpected))) return false;
+    for (unsigned address : uiScaleClientCalls) {
+        BYTE call[6] = {0xe8, 0, 0, 0, 0, 0x90};
+        *reinterpret_cast<LONG*>(call + 1) = static_cast<LONG>(reinterpret_cast<BYTE*>(&renderClientRect) - reinterpret_cast<BYTE*>(address) - 5);
+        if (!patchBytes(reinterpret_cast<void*>(address), uiScaleClientExpected, call, sizeof(call))) return false;
+    }
+    return true;
+}
 static bool installUiScale() {
-    return patchUser32Import("ScreenToClient", reinterpret_cast<void*>(&scaledScreenToClient), reinterpret_cast<void**>(&realScreenToClient)) &&
+    return installUiScaleClientCalls() &&
+        patchUser32Import("ScreenToClient", reinterpret_cast<void*>(&scaledScreenToClient), reinterpret_cast<void**>(&realScreenToClient)) &&
         patchUser32Import("ClientToScreen", reinterpret_cast<void*>(&scaledClientToScreen), reinterpret_cast<void**>(&realClientToScreen)) &&
         patchUser32Import("MoveWindow", reinterpret_cast<void*>(&scaledMoveWindow), reinterpret_cast<void**>(&realMoveWindow)) &&
         patchUser32Import("SetWindowPos", reinterpret_cast<void*>(&scaledSetWindowPos), reinterpret_cast<void**>(&realSetWindowPos)) &&

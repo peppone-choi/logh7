@@ -55,7 +55,7 @@ static void drawSystemAffiliationIcons(void* map) {
         world!=systemAffiliationWorld || !at<BYTE>(world,0x2a58f8) || at<BYTE>(world,0x126718) ||
         (at<int>(map,0x4c) && at<float>(map,0x44)>0)) return;
     int width=at<int>(display,0x2a604),height=at<int>(display,0x2a608);
-    if (width<743 || width>4096 || height<600 || height>4096) return;
+    if (width<743 || width>8192 || height<600 || height>8192) return;
     auto sprites=reinterpret_cast<void**>(0x9d12b8);
     const bool neutral=neutralizeCountryIcons();
     for (unsigned grid=0;grid<5000;++grid) {

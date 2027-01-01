@@ -163,6 +163,9 @@ static constexpr UINT viewRenderMessage = WM_APP + 0x4c7;
 static LRESULT CALLBACK viewSizeProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam, UINT_PTR, DWORD_PTR) {
     auto app = *reinterpret_cast<BYTE**>(0x7c1b4c);
     if (message == viewRenderMessage) {
+        // In the lobby the same Reset (lost device) leaves the view at the backbuffer size: box it at 4:3 again.
+        // The same box size sends no further WM_SIZE, so this settles after one step.
+        if (lobbyBox.active) { layoutLobbyBox(); lobbyBoxTrace("lobby-reset"); return 0; }
         // A device Reset makes the windowed D3D layer resize the view to the backbuffer size
         // (+20 high), centred in the frame (native 18: 1280x720 -> view 1280x740, then 1038x620 ...).
         // Following that view shrinks the render on every step, so the target comes from the
@@ -193,7 +196,10 @@ static LRESULT CALLBACK viewSizeProc(HWND window, UINT message, WPARAM wParam, L
     if (message == WM_SIZE && wParam != SIZE_MINIMIZED && LOWORD(lParam) && HIWORD(lParam) &&
         app && at<HWND>(app, 0x1c) == window) {
         if (renderFollowsView && !viewResetting) PostMessageA(window, viewRenderMessage, 0, 0); // Reset outside the resize
-        else if (lobbyBox.active) reinterpret_cast<void(__cdecl*)(void*)>(0x4ea460)(app);
+        else if (lobbyBox.active) {
+            reinterpret_cast<void(__cdecl*)(void*)>(0x4ea460)(app);
+            PostMessageA(window, viewRenderMessage, 0, 0);
+        }
         lobbyBoxTrace("view-size");
     }
     return result;

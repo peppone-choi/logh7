@@ -73,6 +73,7 @@
 #include "tactical_inspect_data.h"
 #include "hd_texture_data.h"
 #include "hud_system_label_data.h"
+#include "ui_scale_data.h"
 #include "transport_plan_data.h"
 #include "warp_refusal_view_data.h"
 // Multi-item 輸送計画: single-item header kept, staged fixed 31-byte frames under one token, reply-gated flow (codes 1180+).
@@ -1191,7 +1192,8 @@ static bool tacticalNoticesTest() {
             decoded != std::wstring(L"거점 점령: ") + name + L" - 아군이 점령했습니다.\n") return false;
     }
     std::string unheld;
-    if (strcmp(logh::formatNameArgument(L"Aéééééééééééééé", unheld), "A??????????????") || *logh::formatNameArgument(nullptr, unheld)) return false;
+    if (!logh::japaneseFragment(logh::formatNameArgument(L"Aéééééééééééééé", unheld), decoded) || decoded != L"Aéééééééééééé??" ||
+        *logh::formatNameArgument(nullptr, unheld)) return false;
     const std::string invalid = std::string("\x81") + rows[0].marker;
     decoded = L"unchanged";
     return !logh::tacticalNoticeFragment(invalid.c_str(), decoded) && decoded == L"unchanged";
@@ -1490,8 +1492,54 @@ static bool runtimeNameTest() {
         if (!logh::narrowRuntimeName(name,narrow) || !logh::japaneseFragment(narrow.c_str(),wide) || wide!=name) return false;
     }
     std::string narrow;
-    if (!logh::narrowRuntimeName(L"ééééééééééééé",narrow) || narrow.size()!=58 || logh::narrowRuntimeName(L"éééééééééééééé",narrow)) return false;
+    if (!logh::narrowRuntimeName(L"ééééééééééééé",narrow) || narrow.size()!=58) return false;
+    // Past a name field only the letters without a slot are escaped, inside the size the plain forms already reach.
+    struct Long { const wchar_t* text; const wchar_t* shown; };
+    for (const Long& row : {Long{L"제국군 제1함대 é 사령관 ヤン 1,234척",L"제국군 제1함대 é 사령관 ヤン 1,234척"},
+            Long{L"éééééééééééééé",L"éééééééééééé??"},Long{L"함대 사령관 \xd83d\xde00 \xd83d 앞으로 나와라",L"함대 사령관 \xd83d\xde00 ? 앞으로 나와라"},
+            Long{L"가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가é",L"가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가?"}}) {
+        std::wstring wide;
+        if (!logh::narrowRuntimeName(row.text,narrow) || narrow.size()>max(size_t(58),wcslen(row.text)*2) ||
+            !logh::japaneseFragment(narrow.c_str(),wide) || wide!=row.shown) return false;
+    }
     return !logh::narrowRuntimeName(L"Yang",narrow) && !logh::narrowRuntimeName(L"",narrow) && !logh::narrowRuntimeName(nullptr,narrow);
+}
+// With every private glyph slot taken a new syllable still shows, and the slots given before keep their letters.
+static bool fullGlyphSlotsTest() {
+    auto& runtime=logh::koreanRuntimeGlyphs();
+    const size_t used=runtime.count.load(),all=_countof(runtime.glyphs);
+    std::string narrow;std::wstring wide;
+    for (wchar_t ch=0xac00;ch<=0xd7a3 && runtime.count.load()<all;++ch) {size_t slot=0;if (!logh::koreanGlyphIndex(ch,slot)) break;}
+    size_t none=0;
+    const std::wstring text=L"신임 함대 사령관 힣힣 부임 日本 ABC 123";
+    bool passed=runtime.count.load()==all && !logh::koreanGlyphIndex(0xd7a3,none) && !logh::encodeKoreanResource(text.c_str(),narrow) &&
+        logh::narrowRuntimeName(text.c_str(),narrow) && logh::japaneseFragment(narrow.c_str(),wide) && wide==text &&
+        logh::encodeKoreanResource(L"김하나",narrow) && logh::japaneseFragment(narrow.c_str(),wide) && wide==L"김하나";
+    for (size_t i=used;i<all;++i) runtime.glyphs[i]=0;
+    runtime.count.store(used);
+    return passed;
+}
+// View <-> render coordinates at each supported view and scale: a round trip is exact and the last view pixel is the last
+// render pixel, so clicks, the edge scroll and the IME share one grid.
+static bool uiScaleTest() {
+    struct View { int width,height; const char* setting; int renderWidth,renderHeight; };
+    bool passed=true;
+    for (const View& row : {View{1280,720,"auto",1280,720},View{1920,1080,"auto",1920,1080},View{2560,1440,"auto",1920,1080},
+            View{3440,1440,"auto",2580,1080},View{3840,2160,"auto",1920,1080},View{1920,1080,"1.5",1280,720},
+            View{1280,720,"2",1067,600},View{1366,768,"1.25",1093,614},View{7680,1440,"1",7680,1440}}) {
+        SetEnvironmentVariableA("LOGH7_UI_SCALE",row.setting);
+        int width=row.width,height=row.height;
+        uiScaleRender(row.width,row.height,width,height);
+        passed=passed && width==row.renderWidth && height==row.renderHeight;
+        const float sx=static_cast<float>(row.width)/width,sy=static_cast<float>(row.height)/height;
+        for (int x=0;x<width && passed;++x) passed=uiScaleInverse(uiScaleForward(x,sx),sx)==x;
+        for (int y=0;y<height && passed;++y) passed=uiScaleInverse(uiScaleForward(y,sy),sy)==y;
+        const LPARAM last=uiScaleMousePoint(MAKELPARAM(row.width-1,row.height-1),sx,sy);
+        const LPARAM outside=uiScaleMousePoint(MAKELPARAM(-1,row.height),sx,sy);
+        passed=passed && LOWORD(last)==width-1 && HIWORD(last)==height-1 && static_cast<short>(LOWORD(outside))<0 && HIWORD(outside)>=height;
+    }
+    SetEnvironmentVariableA("LOGH7_UI_SCALE",nullptr);
+    return passed;
 }
 static int officeCardSeenDepartment;
 static void* officeCardSeenPerson;
@@ -2048,6 +2096,8 @@ static int runGuard(int argc, wchar_t** argv) {
         !logh::groundPanelFriendly(0,true,true) || logh::groundPanelFriendly(0,true,false)) return 270;
     if(!runtimeKoreanGlyphTest())return 95;
     if(!runtimeNameTest())return 177;
+    if(!fullGlyphSlotsTest())return 7363;
+    if(!uiScaleTest())return 7364;
     if(!catalogueGroupsTest() || !officeCardThunksTest())return 178;
     if(!environmentShaderTest())return 96;
     if(!fortressMenuAuthorityTest())return 97;
