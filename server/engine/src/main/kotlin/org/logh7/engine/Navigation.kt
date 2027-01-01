@@ -582,6 +582,13 @@ internal class Navigation(private val galaxy: Galaxy, private val store: Navigat
         val playerCamp=stocks?.let {CoupActions.camp(it,player.characterId,player.country)} ?: 0
         return TacticalAuthority.ownsBase(player,owner,camp,playerCamp)
     }
+    /**
+     * evidence:guess (our own rule): a revolt does not trap regulars of the same country who were already docked.
+     * They may board and leave; docking, other guarded rooms and bases taken by another country stay closed.
+     */
+    private fun mayDepart(player:Navigator,owner:Allegiance,camp:Int,stocks:PlanetStocks?):Boolean =
+        ownBase(player,owner,camp,stocks) || stocks!=null && camp==1 && player.country!=null &&
+            owner==Allegiance.Country(player.country) && !CoupActions.rebel(stocks,player.characterId,player.country)
     internal fun captainCard(request:NavigationRequest,player:Navigator,
         countries:CountryCatalog=configuredCountries ?: CountryCatalogLoader.current()):Boolean {
         val card=TacticalAuthority.captainCard(player,countries) ?: return false
@@ -680,7 +687,7 @@ internal class Navigation(private val galaxy: Galaxy, private val store: Navigat
             val base = galaxy.conditions[before.baseId] ?: return NavigationRejection.BASE
             val stock = stocks?.bases?.get(base.baseId)
             return NavigationRejection.ACCESS.takeIf {
-                base.grid != before.grid || !ownBase(before, stock?.owner ?: galaxy.initialOwners.getValue(base.baseId),
+                base.grid != before.grid || !mayDepart(before, stock?.owner ?: galaxy.initialOwners.getValue(base.baseId),
                     stock?.camp ?: base.camp, stocks)
             }
         }
@@ -756,7 +763,8 @@ internal class Navigation(private val galaxy: Galaxy, private val store: Navigat
                             // CD room picker sends owner 0 for the quay template. Its owner is
                             // resolved from the authenticated flagship, never from a client ID.
                             6 -> move.owner == 0 && request.unitId == before.unitId &&
-                                friendly
+                                mayDepart(before,stored?.owner ?: galaxy.initialOwners.getValue(base.baseId),
+                                    stored?.camp ?: base.camp,stocks)
                             // The CD sends zero for the residence template. Resolve the private room from the account.
                             12 -> move.owner == 0 || move.owner == before.characterId
                             13 -> move.owner == before.characterId

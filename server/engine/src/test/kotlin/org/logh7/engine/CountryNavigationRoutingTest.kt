@@ -205,6 +205,37 @@ class CountryNavigationRoutingTest {
         }
     }
 
+    @Test fun aRevoltDoesNotTrapDockedRegularsButAForeignCaptureDoes() {
+        val country=assertNotNull(pilot.country)
+        // Somebody else revolted here; the pilot stayed with the regular camp.
+        val coup=CoupState(mapOf(20000 to Plot(20000,country,0,revolt=5,bases=setOf(1049))))
+        val revolted=stocks.copy(bases=stocks.bases.mapValues {(_,base)->base.copy(camp=1)},social=stocks.social.copy(coup=coup))
+        fun owned(owner:Allegiance,camp:Int)=revolted.copy(bases=stocks.bases.mapValues {(_,base)->base.copy(owner=owner,camp=camp)})
+        val command=request().copy(unitId=pilot.unitId,captainCard=59)
+        val facilities=galaxy.facilitiesAt(1049,revolted,catalog)
+        val quay=facilities.single {it.kind==4}.spots.single {it.kind==6}
+        val docked=pilot.copy(baseId=1049,mode=4)
+        fun apply(player:Navigator,place:PlaceMove,world:PlanetStocks)=
+            navigation(Store(mapOf("pilot" to player))).apply(command.copy(place=place),session(),world)
+
+        val boarded=assertNotNull(apply(docked,PlaceMove.Spot(quay.id,0),revolted).player)
+        assertEquals(quay.id,boarded.spotId)
+        for(player in listOf(docked,boarded)) {
+            val departed=assertNotNull(apply(player,PlaceMove.SwitchMode(5),revolted).player)
+            assertEquals(listOf(0,5,2487),listOf(departed.baseId,departed.mode,departed.grid))
+        }
+        assertNull(apply(docked,PlaceMove.Dock(0,5),revolted).rejection)
+        // Leaving is all that opens: the rebels' base still refuses docking and its guarded rooms.
+        assertEquals(NavigationRejection.ACCESS,apply(pilot,PlaceMove.Dock(1049,4),revolted).rejection)
+        for(room in facilities.flatMap {it.spots}.filter {it.access==SpotAccess.GUARDED})
+            assertEquals(NavigationRejection.ACCESS,apply(docked,PlaceMove.Spot(room.id,0),revolted).rejection)
+
+        // Another country's base stays closed, whichever camp holds it and even while the old revolt goes on.
+        for(owner in listOf(Allegiance.Country(CountryId(43)),Allegiance.fromLegacy(0),Allegiance.Independent(20000)))
+            for(camp in 0..1) for(place in listOf(PlaceMove.Spot(quay.id,0),PlaceMove.SwitchMode(5),PlaceMove.Dock(0,5)))
+                assertEquals(NavigationRejection.ACCESS,apply(docked,place,owned(owner,camp)).rejection,"$owner/$camp/$place")
+    }
+
     @Test fun returnPlanetAndCaptainCardCannotBorrowAnotherCountryOrTheModelPalette() {
         val docked=pilot.copy(baseId=1049,mode=4)
         val own=navigation(Store(mapOf("pilot" to docked))).apply(request().copy(returnBase=1049),session(),stocks)

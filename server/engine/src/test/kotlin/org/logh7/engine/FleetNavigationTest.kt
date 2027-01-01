@@ -752,6 +752,27 @@ class FleetNavigationTest {
         }
     }
 
+    @Test fun aRegularFleetLeavesARevoltedBaseWithoutItsRebelsAndSurvivesReload() {
+        val state=state();addAide(state)
+        val now=session.gameMillis/1000
+        val aide=state.players.getValue("aide")
+        val rebel=aide.copy(characterId=10003)
+        state.players=state.players+("rebel" to rebel)
+        // The aide stayed regular; 10003 and the base joined the revolt.
+        val coup=CoupState(mapOf(10003 to Plot(10003,CountryId(3),now,revolt=now+1,bases=setOf(1000))))
+        state.stocks=state.stocks.copy(social=state.stocks.social.copy(coup=coup),
+            bases=state.stocks.bases+(1000 to state.stocks.bases.getValue(1000).copy(camp=1)))
+        val base=state.stocks.bases.getValue(1000)
+        assertNull(apply(state,request.copy(place=PlaceMove.SwitchMode(5))).single().rejection)
+        assertEquals(0,state.players.getValue("pilot").baseId)
+        assertEquals(0,state.players.getValue("aide").baseId)
+        assertEquals(rebel,state.players.getValue("rebel"))
+        assertEquals(OutfitPosition(2487),state.stocks.outfits.getValue(1).position)
+        assertEquals(base.owner to 1,state.stocks.bases.getValue(1000).let {it.owner to it.camp})
+        assertEquals(1000,state.stocks.warehouses.getValue(10).baseId,"the depot stays with the base")
+        assertEquals(state.players.getValue("pilot"),apply(state,request).single().player)
+    }
+
     @Test fun aRebelCommanderCannotDepartWithAnOutfitThatStayedRegular() {
         val state=state()
         val now=session.gameMillis/1000
