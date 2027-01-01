@@ -929,6 +929,7 @@ class GameExchange(
     private inline fun prepared(block: () -> OutboundBatch?): OutboundBatch? = try { block() } catch (failure: Exception) {
         close(); throw failure
     }
+    internal val pendingBatches: Int get() = handshake.pendingBatches
     internal fun finishJoinOutbound(result: Admission): OutboundBatch? = prepared { finishJoinCore(result) }
     internal fun acceptOutbound(type: Int, data: ByteArray): OutboundBatch? = prepared { acceptCore(type, data) }
     private fun finishJoinCore(result: Admission): OutboundBatch? {

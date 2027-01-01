@@ -45,6 +45,25 @@ class TacticalCommandOperationsTest {
     private fun settle(r:Run,at:Long,events:MutableList<TacticalCommandResult> = mutableListOf(),impacts:MutableList<TacticalImpact> = mutableListOf())=
         TacticalCombat.settle(session.copy(gameMillis=at*1000),galaxy,r.navigation,r.production,r.state.commit,scale=1,onCommand=events::add).also {impacts+=it}
 
+    @Test fun aLongSessionWithMoreThanAThousandRecordedUnitsStillSettles() {
+        val s=state()
+        val units=(2001..3000).associateWith {50}
+        s.stocks=s.stocks.copy(tacticalCommands=TacticalCommandState(morale=units+(1 to 50),authority=units.mapValues {10001}))
+        val r=run(s)
+        assertNotNull(accept(r,TacticalCommand(0x409,listOf(1010000))).player)
+        settle(r,now+5)
+        assertTrue(s.stocks.tacticalCommands.orders.isEmpty())
+        assertEquals(units+mapOf(1 to 70,2 to 100,1010000 to 100),s.stocks.tacticalCommands.morale)
+        assertEquals(1000,s.stocks.tacticalCommands.authority.size)
+        // A hit on a unit without a record adds another row inside the same settlement path.
+        val players=s.players.toMutableMap()
+        val victim=TacticalCombat.target(99,2488,TacticalAuthority.camp(players.getValue("pilot"),s.stocks),s.stocks,galaxy,players)
+        val mount=TacticalArmaments.mount(UnitSpecifications.ships.single {it.kind==0},TacticalWeapon.BEAM)
+        val hit=TacticalCombat.strike(session,galaxy,players,s.stocks,1010000,2488,1,now,99,TacticalWeapon.BEAM,mount,100,
+            players.getValue("pilot").motion!!.origin,assertNotNull(victim))
+        assertEquals(1004,hit.first.tacticalCommands.morale.size)
+    }
+
     @Test fun deceasedCommanderCannotIssueSpecialCommandsAndSavedEncouragementIsCancelled() {
         val s=state()
         s.stocks=s.stocks.copy(tacticalCommands=TacticalCommandState(morale=mapOf(1 to 15)))

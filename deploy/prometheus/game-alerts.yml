@@ -161,4 +161,4 @@ groups:
           severity: warning
         annotations:
           summary: 'LOGH7 client disconnected by a full notification queue'
-          description: 'At least one client on {{ $labels.instance }} was disconnected in ten minutes because its pending world notifications passed 128 batches or 512 KiB (slow link or a stalled request).'
+          description: 'At least one client on {{ $labels.instance }} was disconnected in ten minutes because its pending world notifications passed 128 batches or 512 KiB, or its unsent output passed 1,024 batches or 4 MiB (slow link or a stalled request).'

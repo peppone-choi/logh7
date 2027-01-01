@@ -21,7 +21,8 @@ class GatewayCounters {
     val updateFailed = AtomicLong()
     /** Connections closed because a frame or handler failed (protocol or handler errors). */
     val connectionErrors = AtomicLong()
-    /** Clients disconnected because their pending world notifications passed 128 batches or 512 KiB. */
+    /** Clients disconnected because their pending world notifications passed 128 batches or 512 KiB,
+     * or their unsent output passed 1,024 batches or 4 MiB. */
     val notificationOverflow = AtomicLong()
     /** World notification batches waiting behind a pending request, across all connections (a gauge). */
     val notificationsQueued = AtomicLong()
