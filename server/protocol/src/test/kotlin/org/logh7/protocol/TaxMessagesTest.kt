@@ -23,7 +23,8 @@ class TaxMessagesTest {
         val valid = request()
         for (size in 0 until valid.size) assertFails { TaxMessages.query(valid.copyOf(size)) }
         assertFails { TaxMessages.query(valid + byteArrayOf(0)) }
-        assertFails { TaxMessages.query(valid.copyOf().also { it[23] = 101 }) }
+        for (rate in listOf(0,100)) assertEquals(rate,TaxMessages.query(valid.copyOf().also { it[23] = rate.toByte() }).rate)
+        for (rate in listOf(101,255)) assertFails { TaxMessages.query(valid.copyOf().also { it[23] = rate.toByte() }) }
         assertFails { TaxMessages.query(valid.copyOf().also { ByteBuffer.wrap(it).putInt(6,0) }) }
         assertFails { TaxMessages.query(valid.copyOf().also { ByteBuffer.wrap(it).putInt(19,0) }) }
     }

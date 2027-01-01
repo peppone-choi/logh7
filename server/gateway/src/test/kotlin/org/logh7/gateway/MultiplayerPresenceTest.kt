@@ -177,7 +177,7 @@ class MultiplayerPresenceTest {
         assertEquals(listOf(10000L), joined.peers.map { it.character.id })
         assertEquals(listOf(0x0b09, 0x0323, 0x0325, 0x0b0a), joined.refresh.map(::opcode))
         assertEquals(10001, ByteBuffer.wrap(received.single()[1]).getInt(6))
-        assertContentEquals(hub.character(met), received.single()[1]) // Includes that person's actual face ID.
+        assertContentEquals(hub.character(met, own), received.single()[1]) // Includes that person's actual face ID.
         received.clear()
         val left = hub.update(other)
         assertTrue(left.peers.isEmpty())

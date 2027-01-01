@@ -799,11 +799,12 @@ class GameExchange(
                 tacticalInitializationPending = update.player.cpPaused && (update.stage != 0x0f02 || repeatTactical)
                 if(!tacticalInitializationPending)pendingTacticalRevision=-1
             }
-            val shared = update?.let { presence?.update(GamePresence.Member(connection, it.character, it.player, onPresence, offices(it.character,it.player), administration?.stationedOutfit(it.player) ?: 0, sendTactical = onTacticalPresence), gameSeconds()) }
+            val self = update?.let { GamePresence.Member(connection, it.character, it.player, onPresence, offices(it.character,it.player), administration?.stationedOutfit(it.player) ?: 0, sendTactical = onTacticalPresence) }
+            val shared = self?.let { presence?.update(it, gameSeconds()) }
             val output = if (update?.initialize == true && shared != null) {
                 val index = messages.indexOfFirst { java.nio.ByteBuffer.wrap(it).getShort(4).toInt() == 0x0325 }
                 check(index >= 0)
-                messages.take(index) + shared.peers.flatMap { listOf(presence!!.character(it),presence.unit(it)) } + messages.drop(index)
+                messages.take(index) + shared.peers.flatMap { listOf(presence!!.character(it,checkNotNull(self)),presence.unit(it)) } + messages.drop(index)
             } else messages + tacticalPresence(shared?.refresh.orEmpty())
             val retry=if(repeatTactical)listOf(org.logh7.protocol.TacticsMessages.notify(checkNotNull(update).player.grid,true)) else emptyList()
             if (output.isEmpty() && tactical.isEmpty() && retry.isEmpty()) null else {
@@ -1879,6 +1880,13 @@ class GameExchange(
                                 if(party==null)listOf(emptyUnits) else listOf(LoginMessages.sessionMessage(0x032f,
                                     OutfitPartyMessages.party(party,character.power,0,0,emptyList(),emptyList(),0,0)))+
                                     if(party.mode==2)listOf(emptyUnits) else emptyList()
+                            } else if(party!=null && party.mode in 0..2 && !world.outfitReadable(party,country,checkNotNull(stored),character.id.toInt()) ||
+                                unit!=null && !world.outfitUnitReadable(unit.id,country,checkNotNull(stored),unit.base)) {
+                                // The outfit moved, changed country or changed commander after the list was drawn: answer as missing.
+                                val emptyUnits=LoginMessages.sessionMessage(0x0331,OutfitPartyMessages.units(emptyList()))
+                                if(party==null)listOf(emptyUnits) else listOf(LoginMessages.sessionMessage(0x032f,
+                                    OutfitPartyMessages.party(party,character.power,0,0,emptyList(),emptyList(),0,0)))+
+                                    if(party.mode==2)listOf(emptyUnits) else emptyList()
                             } else if(party?.mode==2)world.outfitGround(party,country,checkNotNull(stored))
                             else listOf(if(party!=null)world.outfitParty(party,country,checkNotNull(stored),character.id.toInt(),::currentCharacterById)
                                 else world.outfitUnit(checkNotNull(unit).id,country,checkNotNull(stored),unit.base))
@@ -1902,15 +1910,19 @@ class GameExchange(
                         require(body.size == 6)
                         val id = java.nio.ByteBuffer.wrap(body).getInt(2)
                         val actor = checkNotNull(currentCharacter(identity.account))
-                        val target = checkNotNull(currentCharacterById(id))
+                        val target = currentCharacterById(id)
                         val snapshot=navigation?.snapshot()
                         val profiles=(WorldCharacters.profiles(characters.profiles(),snapshot).values+
                             WorldCharacters.governmentProfiles(snapshot)).associateBy {it.character.id.toInt()}
                         val viewer=profiles[actor.id.toInt()];val subject=profiles[id]
-                        require(WorldCharacters.mayReadPrivateDetail(viewer,subject)) { "Character detail requires friendly affiliation" }
-                        val country=WorldCharacters.friendlyCountry(viewer,subject)
-                        BootstrapMessages.character(target,0,0,
-                            offices=country?.let {administration.offices(id,it.value,checkNotNull(generation))}.orEmpty())
+                        // A listed candidate can defect or be deleted before the click; refuse without closing the session.
+                        if(target==null || !WorldCharacters.mayReadPrivateDetail(viewer,subject))
+                            ChatMessages.invalidCommand(opcode,"[인물 조회] 소속이 다르거나 없는 인물은 상세 정보를 볼 수 없습니다.")
+                        else {
+                            val country=WorldCharacters.friendlyCountry(viewer,subject)
+                            BootstrapMessages.character(target,0,0,
+                                offices=country?.let {administration.offices(id,it.value,checkNotNull(generation))}.orEmpty())
+                        }
                     }
                     0x0354 -> {
                         check(gameStarted && worldInitialized && world != null && presence != null)
@@ -2013,7 +2025,8 @@ class GameExchange(
                         pendingWorld = stocks().thenApply { stored ->
                             // Each holder's actual country (current profile), not the display code.
                             val countryOf=WorldCharacters.identities(characters.profiles(),navigation?.snapshot()).associate {it.id to it.country}
-                            listOf(world.cardCharacters(query.card,checkNotNull(stored),{countryOf[it]},::currentCharacterById,query.page)) }
+                            listOf(world.cardCharacters(query.card,checkNotNull(stored),{countryOf[it]},::currentCharacterById,query.page,
+                                currentCharacter(identity.account)?.let {countryOf[it.id.toInt()]})) }
                         return null
                     }
                     0x0326 -> {

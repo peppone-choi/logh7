@@ -11,6 +11,10 @@ internal object WorldCharacters {
     fun mayReadPrivateDetail(actor:CharacterProfile?,target:CharacterProfile?,countries:CountryCatalog=CountryCatalogLoader.current()):Boolean =
         actor!=null && target!=null && (actor.character.id==target.character.id || friendlyCountry(actor,target,countries)!=null)
 
+    /** Funds, AI switches and ability experience are personal; a person of another country sees the record without them. */
+    fun publicRecord(character:CharacterMessages.Generate)=
+        character.copy(money=0,ai=List(6){0},experience=List(8){0})
+
     /** A world checkpoint is authoritative after admission/defection. Match account, character and
      * generation so an old navigator can never supply a newly registered character's membership. */
     fun profiles(stored:Map<String,CharacterProfile>,snapshot:WorldSnapshot?):Map<String,CharacterProfile> {

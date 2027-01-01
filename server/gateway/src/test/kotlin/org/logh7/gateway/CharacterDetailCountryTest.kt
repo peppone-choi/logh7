@@ -5,6 +5,7 @@ import org.junit.jupiter.api.io.TempDir
 import org.logh7.engine.*
 import org.logh7.gateway.load.*
 import org.logh7.protocol.CharacterMessages
+import org.logh7.protocol.ChatMessages
 import java.nio.ByteBuffer
 import java.nio.file.Path
 import kotlin.test.*
@@ -56,7 +57,7 @@ class CharacterDetailCountryTest {
         }
     }
 
-    @Test fun encryptedStrategicDetailRejectsAnOfflinePersonWhoseCurrentCountryDiffersFromTheirSavedDisplay() {
+    @Test fun encryptedStrategicDetailRefusesAPersonWhoChangedCountryWithoutClosingTheSession() {
         val characters=CharacterCreation(directory.resolve("characters.properties"))
         assertTrue(characters.carry("load-000",profile(2)))
         assertTrue(characters.carry("load-001",profile(2,10001)))
@@ -77,8 +78,14 @@ class CharacterDetailCountryTest {
             assertEquals(CountryId(3),current.getValue("load-001").country)
             val own=client.request(ByteBuffer.allocate(6).putShort(0x0322).putInt(10000).array(),0x0323,"ownPrivateDetail")
             assertEquals(10000,ByteBuffer.wrap(own).getInt(6))
-            client.send(ByteBuffer.allocate(6).putShort(0x0322).putInt(10001).array())
-            client.expectClosed()
+            // A candidate that defected or no longer exists is refused in Korean and the session goes on.
+            for(id in listOf(10001,99999)) {
+                val refused=client.request(ByteBuffer.allocate(6).putShort(0x0322).putInt(id).array(),0x0500,"refusedPrivateDetail")
+                assertContentEquals(ChatMessages.invalidCommand(0x0322,
+                    "[인물 조회] 소속이 다르거나 없는 인물은 상세 정보를 볼 수 없습니다."),refused)
+            }
+            val again=client.request(ByteBuffer.allocate(6).putShort(0x0322).putInt(10000).array(),0x0323,"ownPrivateDetailAgain")
+            assertEquals(10000,ByteBuffer.wrap(again).getInt(6))
         }
     }
 }

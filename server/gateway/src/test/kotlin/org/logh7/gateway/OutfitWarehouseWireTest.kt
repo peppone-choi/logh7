@@ -143,8 +143,16 @@ class OutfitWarehouseWireTest {
             val client = fixture.join(fixture.account(0),true,false).client
             client.send(SyntheticClient.opcode(0x0f00))
             for(ignored in 0..300) if(ByteBuffer.wrap(client.receive()).getShort(4).toInt() == 0x0f01) break
-            val packet = client.request(ByteBuffer.allocate(7).putShort(0x0320).put(1).putInt(1049).array(),
-                0x0321,"capturedFacilities")
+            // The occupied system is a battlefield, so the once-a-second tactical refresh may precede a reply.
+            fun ask(body: ByteArray, reply: Int): ByteArray {
+                client.send(body)
+                while (true) {
+                    val packet = client.receive(); val opcode = ByteBuffer.wrap(packet).getShort(4).toInt()
+                    if (opcode == reply) return packet
+                    assertTrue(opcode in setOf(0x033f,0x033b,0x0b0d),"unexpected 0x${opcode.toString(16)} before 0x${reply.toString(16)}")
+                }
+            }
+            val packet = ask(ByteBuffer.allocate(7).putShort(0x0320).put(1).putInt(1049).array(),0x0321)
             val input = ByteBuffer.wrap(packet); input.position(6)
             assertEquals(1,input.get().toInt()); assertEquals(1049,input.int)
             val rooms = mutableMapOf<Int,Int>()
@@ -158,11 +166,9 @@ class OutfitWarehouseWireTest {
             assertFalse(input.hasRemaining())
             assertEquals(7,rooms[6]) // Alliance hangar, not the Empire seed's image 5.
             assertTrue(101 in rooms); assertFalse(63 in rooms)
-            val condition = client.request(ByteBuffer.allocate(7).putShort(0x031e).put(1).putInt(1049).array(),
-                0x031f,"capturedCondition")
+            val condition = ask(ByteBuffer.allocate(7).putShort(0x031e).put(1).putInt(1049).array(),0x031f)
             assertEquals(3,condition[11].toInt())
-            val warehouse = client.request(ByteBuffer.allocate(10).putShort(0x0326).putInt(1049).putInt(1).array(),
-                0x0327,"capturedOutfitWarehouse")
+            val warehouse = ask(ByteBuffer.allocate(10).putShort(0x0326).putInt(1049).putInt(1).array(),0x0327)
             val denied = ByteBuffer.wrap(warehouse).position(6)
             assertEquals(1049,denied.int)
             assertEquals(1,denied.int)

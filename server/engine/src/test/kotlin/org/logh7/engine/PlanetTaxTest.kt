@@ -25,6 +25,13 @@ class PlanetTaxTest {
         assertNull(alternative.rejection); assertEquals(0,alternative.player!!.pcp); assertEquals(0,alternative.player.mcp)
         assertEquals(TaxRejection.CP,act(p=player.copy(pcp=319,mcp=159)).rejection)
     }
+    @Test fun bothEndsOfTheRateRangeAreAcceptedAndNothingOutsideThem() {
+        for(rate in listOf(0,100)) {
+            val changed=act(query.copy(rate=rate))
+            assertNull(changed.rejection);assertEquals(rate,changed.stocks!!.bases.getValue(1049).taxRate)
+        }
+        for(rate in listOf(-1,101))assertFails {query.copy(rate=rate)}
+    }
     @Test fun clientCardCannotGrantOwnershipAndLocationFactionAndSessionAreChecked() {
         assertEquals(TaxRejection.ACCESS,act(s=stocks.copy(bases=mapOf(1049 to stocks.bases.getValue(1049).copy(governorId=0)))).rejection)
         assertEquals(TaxRejection.ACCESS,act(s=stocks.copy(bases=mapOf(1049 to stocks.bases.getValue(1049).copy(owner=Allegiance.fromLegacy(3))))).rejection)
