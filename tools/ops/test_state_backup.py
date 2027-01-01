@@ -137,6 +137,28 @@ class StateBackupTest(unittest.TestCase):
         replaced = next(self.archive.parent.glob("backup.replaced-*"))
         self.assertEqual("qa1=newer\n", (replaced / "accounts" / "accounts.properties").read_text())
 
+    def test_orphaned_sanctions_require_force_and_are_preserved_before_restore(self):
+        accounts = self.state.parent / "accounts.properties"
+        accounts.write_text("qa1=kept\n")
+        sanctions = accounts.with_name("accounts.properties.sanctions")
+        self.run_tool("backup", "--characters", str(self.characters), "--world", str(self.world),
+                      "--session", str(self.session), "--accounts", str(accounts), "--out", str(self.archive))
+        self.assertFalse((self.archive / "accounts" / sanctions.name).exists())
+        import shutil
+        shutil.rmtree(self.state)
+        accounts.unlink()
+        sanctions.write_text("mute.qa1=1893456000000\n")
+        with self.assertRaisesRegex(SystemExit, "state already exists"):
+            self.run_tool("restore", str(self.archive))
+        self.assertFalse(accounts.exists())
+        self.assertEqual("mute.qa1=1893456000000\n", sanctions.read_text())
+        self.run_tool("restore", str(self.archive), "--force")
+        self.assertEqual("qa1=kept\n", accounts.read_text())
+        self.assertEqual("stocks\n", (self.world / "slot-1" / "stocks.tsv").read_text())
+        self.assertFalse(sanctions.exists())
+        replaced = next(self.archive.parent.glob("backup.replaced-*"))
+        self.assertEqual("mute.qa1=1893456000000\n", (replaced / "accounts" / sanctions.name).read_text())
+
     def test_a_live_backup_with_the_definitions_db_restores_files_and_points_at_the_script(self):
         import io
         import json

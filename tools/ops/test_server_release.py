@@ -386,5 +386,22 @@ class ServerReleaseTest(unittest.TestCase):
             self.tool("rollback", *options)
         self.assertNotIn("private-digest", str(refused.exception))
 
+    def test_a_release_without_sanctions_is_refused_only_while_one_is_running(self):
+        self.tool("install", str(self.build), "--releases", str(self.releases), "--name", "old")
+        with zipfile.ZipFile(self.build / "lib" / "gateway.jar", "w") as jar:
+            jar.writestr(server_release.ACCOUNT_SANCTIONS, b"")
+        self.tool("install", str(self.build), "--releases", str(self.releases), "--name", "new")
+        accounts = Path(self.temp.name) / "accounts.properties"
+        accounts.write_text("test=plain\n", encoding="utf-8")
+        sanctions = accounts.with_name("accounts.properties.sanctions")
+        options = ("--releases", str(self.releases), "--accounts", str(accounts))
+        self.tool("activate", "old", *options)
+        sanctions.write_text("@count=1\nsuspend.test=99999999999999\n", encoding="utf-8")
+        self.tool("activate", "new", *options)
+        with self.assertRaisesRegex(SystemExit, "running account sanctions"):
+            self.tool("rollback", *options)
+        sanctions.write_text("@count=1\nsuspend.test=1\n", encoding="utf-8")
+        self.tool("rollback", *options)
+
 if __name__ == "__main__":
     unittest.main()
