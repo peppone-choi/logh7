@@ -3,7 +3,9 @@ package org.logh7.gateway
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.logh7.engine.CharacterDeletionResult
+import org.logh7.engine.CountryDefeat
 import org.logh7.engine.CountryId
+import org.logh7.engine.EndReason
 import org.logh7.engine.Navigator
 import org.logh7.engine.OfficeHolding
 import org.logh7.engine.OutfitKind
@@ -131,6 +133,53 @@ class CharacterStoresTest {
         val memory=CharacterStores(null,worldSnapshot={orphanedWorld})
         assertEquals(10_043L,reserved(memory.get(1)))
         assertEquals(10_000L,reserved(memory.get(2)))
+    }
+
+    @Test fun lateLookupsOfTheFinishedGenerationNeverReopenTheLiveStore() {
+        val file = directory.resolve("rollover.properties")
+        val stores = CharacterStores(file)
+        stores.get(1)
+        val live = stores.get(2)
+        live.apply("first", listOf(1001))
+        stores.get(1)
+        assertSame(live, stores.get(2))
+        stores.get(2).apply("second", listOf(1001))
+        val reopened = CharacterStores(file).get(2)
+        assertEquals(listOf(1001L), reopened.entries("first"))
+        assertEquals(listOf(1001L), reopened.entries("second"))
+    }
+
+    @Test fun aFallenCharactersAccountCannotTakeAnOriginalOfAnotherCountry() {
+        val file = directory.resolve("fallen.properties")
+        val clock = Clock.fixed(Instant.EPOCH, ZoneOffset.UTC)
+        // An application stored by an earlier server may still name the other country.
+        CharacterCreation(file, clock = clock, lotteryWindowMillis = 10).apply("fallen", listOf(1002, 1001))
+        val session = SessionSnapshot(1, 0, 0, 0, emptyMap(), 0, 0, null,
+            participantCountries = mapOf("fallen" to CountryId(2), "waiting" to CountryId(3)))
+        val snapshot = WorldSnapshot(0, 0, session, navigators = mapOf("fallen" to Navigator(1, 10000, CountryId(2), 2487, 1000, 1000, 1000)),
+            planetStocks = PlanetStocks(1, 0, emptyMap(), strategic = StrategicState(people = mapOf(10000 to StrategicPerson(deceasedAt = 1)))))
+        val store = CharacterStores(file, worldSnapshot = { snapshot }).get(1)
+        assertEquals(1001L, store.character("fallen")?.id)
+        assertFalse(store.canRegisterIn("waiting", CountryId(2)))
+        assertEquals(listOf(1002L), store.candidates("waiting").map { it.character.id })
+        assertFailsWith<IllegalArgumentException> { store.apply("waiting", listOf(1001)) }
+        assertTrue(CharacterStores(file, worldSnapshot = { snapshot }).get(2).canRegisterIn("waiting", CountryId(2)))
+    }
+
+    @Test fun aCountryEliminatedDuringTheLotteryLeavesItsOriginalUnassigned() {
+        val file = directory.resolve("eliminated.properties")
+        val clock = Clock.fixed(Instant.EPOCH, ZoneOffset.UTC)
+        CharacterCreation(file, clock = clock, lotteryWindowMillis = 10).also {
+            it.apply("empire", listOf(1001))
+            it.apply("alliance", listOf(1002))
+        }
+        val session = SessionSnapshot(1, 0, 0, 0, emptyMap(), 0, 0, null,
+            eliminated = mapOf(CountryId(2) to CountryDefeat(EndReason.CAPITAL_CAPTURED, 0)))
+        val world = WorldSnapshot(0, 0, session)
+        val store = CharacterStores(file, worldSnapshot = { world }).get(1)
+        assertEquals(setOf("alliance"), store.profiles().keys)
+        assertTrue(store.entries("empire").isEmpty())
+        assertEquals(setOf("alliance"), CharacterStores(file, worldSnapshot = { world }).get(1).profiles().keys)
     }
 
     @Test fun worldOnlyOriginalsAreUnavailableInTheirOwnGeneration() {
