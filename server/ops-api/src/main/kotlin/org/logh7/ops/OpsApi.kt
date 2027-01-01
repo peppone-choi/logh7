@@ -69,7 +69,7 @@ fun startOpsApi(commands: CommandSink, snapshots: SnapshotSource, port: Int = 47
     users: OpsUsers? = null, backups: StateBackups? = null, galaxy:Galaxy?=null,checklist:Path?=null,countryColors:CountryColorStore?=null,
     /** A path on the state volume (LOGH7_WORLD_STATE_DIR); its file store's free/total space is exported. */
     stateDisk: Path? = null,
-    /** Gateway outcome counters (name without logh7_ -> value), e.g. login_rejected_total. */
+    /** Gateway and launcher-report outcome counters (name without logh7_ -> value), e.g. login_rejected_total. */
     gatewayCounters: (() -> Map<String, Long>)? = null,
     /** World actor queue/tick timing histograms (the same object the engine records into). */
     actorTimings: ActorTimingHistograms? = null,
@@ -83,6 +83,8 @@ fun startOpsApi(commands: CommandSink, snapshots: SnapshotSource, port: Int = 47
     playerConnections: PlayerConnectionAdmin? = null,
     /** Timed suspensions and chat bans; like disconnecting, only with an operator login and an audit file. */
     accountSanctions: AccountSanctionAdmin? = null,
+    /** Portal inquiries; read and handled under the same rule. */
+    playerInquiries: PlayerInquiryAdmin? = null,
     npcDialogueStore:NpcFleetDialogueStore?=null,publishedNpcDialogue:PublishedNpcFleetDialogue=PublishedNpcFleetDialogue(),
     originalCandidateStore:OriginalCandidateStore?=null,originalCandidates:PublishedOriginalCandidates=PublishedOriginalCandidates()): AutoCloseable {
     require(token == null || token.length >= 16) { "ops token must be at least 16 characters" }
@@ -91,6 +93,7 @@ fun startOpsApi(commands: CommandSink, snapshots: SnapshotSource, port: Int = 47
         "a non-loopback ops bind requires LOGH7_OPS_TOKEN or LOGH7_OPS_USERS_FILE" }
     val connectionAdmin = playerConnections.takeIf { audit != null && (token != null || users != null) }
     val sanctionAdmin = accountSanctions.takeIf { audit != null && (token != null || users != null) }
+    val inquiryAdmin = playerInquiries.takeIf { audit != null && (token != null || users != null) }
     val server = embeddedServer(Netty, host = host, port = port) {
         intercept(io.ktor.server.application.ApplicationCallPipeline.Plugins) {
             if ((token != null || users != null) && call.request.local.uri.substringBefore('?') != "/health") {
@@ -109,6 +112,7 @@ fun startOpsApi(commands: CommandSink, snapshots: SnapshotSource, port: Int = 47
             worldEditorRoutes(commands,snapshots,port,audit,galaxy)
             countryColorRoutes(countryColors,port,audit)
             accountSanctionRoutes(sanctionAdmin,port,audit)
+            playerInquiryRoutes(inquiryAdmin,port,audit)
             countryDefinitionRoutes(countryDefinitions,port,audit)
             countryImageRoutes(countryImages,countryDefinitions,port,audit)
             facilityDefinitionRoutes(facilityDefinitions,publishedFacilities,galaxy,facilityCommands,port,audit)
@@ -126,7 +130,7 @@ fun startOpsApi(commands: CommandSink, snapshots: SnapshotSource, port: Int = 47
             get("/snapshot") { call.respondText(snapshots.snapshot().toString()) }
             get("/admin") {
                 call.respondText(opsAdminPage(snapshots.health(), snapshots.snapshot(), accounts?.names(), backups, maintenance,
-                    connectionAdmin, sanctionAdmin), io.ktor.http.ContentType.Text.Html)
+                    connectionAdmin, sanctionAdmin, inquiryAdmin), io.ktor.http.ContentType.Text.Html)
             }
             get("/admin/text") { call.respondRedirect("/admin/text/") }
             get("/admin/text/") {
@@ -140,7 +144,8 @@ fun startOpsApi(commands: CommandSink, snapshots: SnapshotSource, port: Int = 47
             get("/metrics") {
                 call.respondText(opsMetrics(snapshots.health(), snapshots.snapshot(), backups, stateDisk, gatewayCounters?.invoke(),
                     storage?.invoke().orEmpty() + (maintenance?.let { m -> mapOf("maintenance_closed" to (if (m.closed()) 1L else 0L),
-                        "maintenance_refused_logins_total" to m.refusedLogins()) }.orEmpty()), auditWriteFailures = audit?.writeFailures()) +
+                        "maintenance_refused_logins_total" to m.refusedLogins()) }.orEmpty()) +
+                        (playerInquiries?.let { mapOf("player_inquiries_open" to it.inquiries().count { inquiry -> inquiry.completedAt == null }.toLong()) }.orEmpty()), auditWriteFailures = audit?.writeFailures()) +
                     (actorTimings?.exposition() ?: ""),
                     io.ktor.http.ContentType.parse("text/plain; version=0.0.4; charset=utf-8"))
             }
@@ -387,10 +392,10 @@ internal fun opsMetrics(health: EngineHealth, snapshot: WorldSnapshot, backups: 
         metric("backup_interval_seconds", "gauge", "Scheduled live backup period (0 = manual only).", backups.intervalSeconds())
         metric("backup_failures_total", "counter", "Live backups that failed since start.", backups.failures())
     }
-    // Repeated login/ticket/update/connection failures (counts only; no account names).
+    // Repeated login/ticket/update/connection/launcher failures (counts only; no account names).
     gateway?.forEach { (name, value) ->
         require(Regex("[a-z_]+_total").matches(name)) { "gateway counter name: $name" }
-        metric(name, "counter", "Gateway outcome count since start (${name.removeSuffix("_total").replace('_', ' ')}).", value)
+        metric(name, "counter", "Outcome count since start (${name.removeSuffix("_total").replace('_', ' ')}).", value)
     }
     auditWriteFailures?.let { metric("audit_write_failures_total", "counter", "Failed audit appends or disk syncs since process start.", it) }
     // Retention/capacity (capture directory, audit log): *_total counters, everything else gauges.
@@ -411,7 +416,8 @@ internal fun opsMetrics(health: EngineHealth, snapshot: WorldSnapshot, backups: 
 /** Operator page (loopback, optional token). Its buttons post to the audited admin routes. */
 internal fun opsAdminPage(health: EngineHealth, snapshot: WorldSnapshot, accounts: List<String>? = null,
     backups: StateBackups? = null, maintenance: MaintenanceControl? = null,
-    connectionAdmin: PlayerConnectionAdmin? = null, sanctions: AccountSanctionAdmin? = null): String = buildString {
+    connectionAdmin: PlayerConnectionAdmin? = null, sanctions: AccountSanctionAdmin? = null,
+    inquiries: PlayerInquiryAdmin? = null): String = buildString {
     fun esc(value: Any?) = value.toString().replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
     fun row(vararg cells: Any?) { append("<tr>"); cells.forEach { append("<td>").append(esc(it)).append("</td>") }; append("</tr>") }
     val session = snapshot.session
@@ -471,5 +477,6 @@ internal fun opsAdminPage(health: EngineHealth, snapshot: WorldSnapshot, account
             .append("계정 <input name=\"account\" required> <button>삭제</button></form>")
     }
     if (sanctions != null) accountSanctionSection(sanctions, ::esc)
+    if (inquiries != null) playerInquirySection(inquiries, ::esc)
     append("<p>최신 값은 새로 고침으로 다시 읽는다.</p></body></html>")
 }

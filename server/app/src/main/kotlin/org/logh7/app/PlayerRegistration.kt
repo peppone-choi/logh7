@@ -3,16 +3,20 @@ package org.logh7.app
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import org.logh7.gateway.FileAccounts
+import org.logh7.ops.PlayerInquiryAdmin
 import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.URLDecoder
 
 /** Loopback API for the player portal. Author: Peppone Choi (peppone-choi). */
-internal fun startPlayerRegistration(port: Int, accounts: FileAccounts, nanoTime: () -> Long = System::nanoTime): AutoCloseable {
+internal fun startPlayerRegistration(port: Int, accounts: FileAccounts, nanoTime: () -> Long = System::nanoTime,
+    inquiries: PlayerInquiries? = null, launcherFailures: LauncherFailures? = null): AutoCloseable {
     val server = HttpServer.create(InetSocketAddress("127.0.0.1", port), 16)
     val registrations = PortalAttempts(nanoTime)
-    val changes = PortalAttempts(nanoTime)
+    /** Every route that checks the current password shares this limit, so none adds guesses. */
+    val passwordChecks = PortalAttempts(nanoTime)
     val resets = PortalAttempts(nanoTime)
+    val launcherReports = PortalAttempts(nanoTime, LauncherFailures.MAX_PER_MINUTE, LauncherFailures.MAX_PER_MINUTE)
     fun route(path: String, handle: (HttpExchange) -> Pair<Int, String>) = server.createContext(path) { exchange ->
         exchange.use {
             val (status, result) = when {
@@ -49,7 +53,7 @@ internal fun startPlayerRegistration(port: Int, accounts: FileAccounts, nanoTime
         when {
             !FileAccounts.validPassword(newPassword) -> 422 to "invalid_password"
             !FileAccounts.validName(account) || !FileAccounts.validPassword(currentPassword) -> 401 to "invalid_credentials"
-            !changes.allow(account) -> 429 to "retry_later"
+            !passwordChecks.allow(account) -> 429 to "retry_later"
             accounts.changePassword(account, currentPassword, newPassword) -> 200 to "changed"
             else -> 401 to "invalid_credentials"
         }
@@ -59,7 +63,7 @@ internal fun startPlayerRegistration(port: Int, accounts: FileAccounts, nanoTime
         val password = values.getValue("currentPassword")
         when {
             !FileAccounts.validName(account) || !FileAccounts.validPassword(password) -> 401 to "invalid_credentials"
-            !changes.allow(account) -> 429 to "retry_later"
+            !passwordChecks.allow(account) -> 429 to "retry_later"
             else -> accounts.issueRecoveryCode(account, password)?.let { 201 to "code:$it" } ?: (401 to "invalid_credentials")
         }
     } }
@@ -75,13 +79,48 @@ internal fun startPlayerRegistration(port: Int, accounts: FileAccounts, nanoTime
             else -> 401 to "invalid_recovery"
         }
     } }
+    if (inquiries != null) route("/inquiry") { exchange ->
+        accountForm(exchange, setOf("account", "password", "category", "body", "launcherError"), MAX_INQUIRY_FORM) { values ->
+            val account = values.getValue("account")
+            val password = values.getValue("password")
+            val category = PlayerInquiryAdmin.Category.entries.firstOrNull { it.name.lowercase() == values.getValue("category") }
+            val body = PlayerInquiries.clean(values.getValue("body"))
+            val launcherError = PlayerInquiries.clean(values.getValue("launcherError"))
+            when {
+                category == null -> 400 to "invalid_request"
+                body.isEmpty() || body.length > PlayerInquiries.MAX_TEXT -> 422 to "invalid_body"
+                launcherError.length > PlayerInquiries.MAX_TEXT -> 422 to "invalid_launcher_error"
+                !FileAccounts.validName(account) || !FileAccounts.validPassword(password) -> 401 to "invalid_credentials"
+                !passwordChecks.allow(account) -> 429 to "retry_later"
+                !accounts.verifyPassword(account, password) -> 401 to "invalid_credentials"
+                else -> when (val result = inquiries.submit(account, category, body, launcherError)) {
+                    is PlayerInquiries.Submission.Received -> 201 to "received:${result.id}"
+                    PlayerInquiries.Submission.AccountFull -> 409 to "too_many_open"
+                    PlayerInquiries.Submission.Full -> 503 to "full"
+                }
+            }
+        }
+    }
+    if (launcherFailures != null) route("/launcher-failure") { exchange ->
+        accountForm(exchange, setOf("stage", "version"), LauncherFailures.MAX_FORM) { values ->
+            val stage = LauncherFailures.stage(values.getValue("stage"))
+            when {
+                stage == null || !LauncherFailures.validVersion(values.getValue("version")) -> 400 to "invalid_request"
+                !launcherReports.allow("") -> 429 to "retry_later"
+                else -> { launcherFailures.count(stage); 200 to "counted" }
+            }
+        }
+    }
     server.start()
     return AutoCloseable { server.stop(0) }
 }
 
-private fun accountForm(exchange: HttpExchange, required: Set<String>, handle: (Map<String, String>) -> Pair<Int, String>): Pair<Int, String> {
-    val bytes = exchange.requestBody.readNBytes(513)
-    if (bytes.size > 512) return 413 to "too_large"
+/** Two texts of 1,000 characters take at most 18,000 bytes percent-encoded; web/app/api/inquiry uses the same limit. */
+private const val MAX_INQUIRY_FORM = 20 * 1024
+
+private fun accountForm(exchange: HttpExchange, required: Set<String>, limit: Int = 512, handle: (Map<String, String>) -> Pair<Int, String>): Pair<Int, String> {
+    val bytes = exchange.requestBody.readNBytes(limit + 1)
+    if (bytes.size > limit) return 413 to "too_large"
     val fields = bytes.toString(Charsets.UTF_8).split('&')
     val values = try {
         fields.associate {
@@ -96,7 +135,7 @@ private fun accountForm(exchange: HttpExchange, required: Set<String>, handle: (
     return try {
         handle(values)
     } catch (_: IOException) {
-        System.err.println("Player portal could not write the account file")
+        System.err.println("Player portal could not write the account or inquiry file")
         503 to "unavailable"
     } catch (_: IllegalArgumentException) {
         System.err.println("Player portal could not read the account file")
@@ -105,7 +144,7 @@ private fun accountForm(exchange: HttpExchange, required: Set<String>, handle: (
 }
 
 /** Short local limits before expensive password verification. The global limit also bounds the account map. */
-private class PortalAttempts(private val nanoTime: () -> Long) {
+private class PortalAttempts(private val nanoTime: () -> Long, private val perAccount: Int = 5, private val perMinute: Int = 60) {
     private var started = nanoTime()
     private var total = 0
     private val counts = mutableMapOf<String, Int>()
@@ -118,7 +157,7 @@ private class PortalAttempts(private val nanoTime: () -> Long) {
             counts.clear()
         }
         val count = counts.getOrDefault(account, 0)
-        if (total >= 60 || count >= 5) return false
+        if (total >= perMinute || count >= perAccount) return false
         counts[account] = count + 1
         total++
         return true

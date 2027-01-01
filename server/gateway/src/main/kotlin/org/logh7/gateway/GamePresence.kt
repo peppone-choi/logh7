@@ -209,9 +209,9 @@ class GamePresence(private val npcDialogue:NpcCombatDialogue?=null,
                 previous.player.grid==event.grid && previous.player.cpPaused && player.cpPaused && player.baseId==0) {
                 val tactical=TacticalBootstrap(snapshot,world.galaxy,player,countries,characterById)
                 val display=countries.nativePower(org.logh7.engine.Allegiance.Country(event.country))
-                packets+=org.logh7.protocol.TacticalGroundMessages.occupationFinished(event.base,display,event.camp)
+                val battlefield=mutableListOf(org.logh7.protocol.TacticalGroundMessages.occupationFinished(event.base,display,event.camp))
                 // Imported definitions and states retain real zero-boat identities; no fake weapon hit.
-                packets+=event.expelled.mapNotNull {(account,displaced)->
+                battlefield+=event.expelled.mapNotNull {(account,displaced)->
                     val current=snapshot.navigators[account]?.takeIf {it.characterId==displaced.characterId &&
                         it.generation==event.generation && it.grid==event.grid && it.cpPaused && it.baseId==0}
                         ?: return@mapNotNull null
@@ -219,10 +219,13 @@ class GamePresence(private val npcDialogue:NpcCombatDialogue?=null,
                         c,current.pcp,current.mcp,current.spotId,current.spotOwner,current.returnBase,cards(current),
                         politicianCardForWire(c,current))}
                 }
-                packets+=org.logh7.protocol.TacticsMessages.definitions(event.grid,tactical.units,tactical.groundDefinitions)
-                packets+=org.logh7.protocol.TacticsMessages.corps(tactical.corps)
-                packets+=org.logh7.protocol.TacticsMessages.states(tactical.units)
-                packets+=org.logh7.protocol.TacticsMessages.baseInformation(tactical.baseInformation)
+                battlefield+=org.logh7.protocol.TacticsMessages.definitions(event.grid,tactical.units,tactical.groundDefinitions)
+                battlefield+=org.logh7.protocol.TacticsMessages.corps(tactical.corps)
+                battlefield+=org.logh7.protocol.TacticsMessages.states(tactical.units)
+                battlefield+=org.logh7.protocol.TacticsMessages.baseInformation(tactical.baseInformation)
+                // Ownership always arrives; the battlefield tables recheck the grid when they leave the queue.
+                send(member,packets.toList());packets.clear()
+                send(member,battlefield,event.grid)
             }
             if(previous.player.cpPaused && !player.cpPaused && !expelled)
                 packets+=org.logh7.protocol.TacticsMessages.notify(player.grid,false)
@@ -520,7 +523,10 @@ class GamePresence(private val npcDialogue:NpcCombatDialogue?=null,
                 GridForceReport.message(snapshot,world.galaxy,player,event.seconds)?.let {packets+=it}
             if(event.source!=event.destination && player.grid==event.source && player.baseId==0 && player.cpPaused &&
                 previous.player.grid==event.source && previous.player.cpPaused) {
-                packets+=org.logh7.protocol.TacticalRetreatMessages.warpNotifications(event.seconds,event.destination,event.units)
+                // A queued departure must not reach a viewer who has meanwhile left this battlefield.
+                if(packets.isNotEmpty())send(member,packets.toList())
+                packets.clear()
+                send(member,org.logh7.protocol.TacticalRetreatMessages.warpNotifications(event.seconds,event.destination,event.units),event.source)
             }
             if(player.grid==event.destination && player.cpPaused) {
                 // Definitions/states replace caches but do not import a new native model.
@@ -593,7 +599,8 @@ class GamePresence(private val npcDialogue:NpcCombatDialogue?=null,
         members.values.filter {it.player.generation==event.generation && it.player.grid==event.grid &&
             event.recipients[it.character.id.toInt()]==it.connection}
             .forEach { viewer ->
-                if(snapshot!=null && tacticalViewer(snapshot,viewer,event.grid)==null) {
+                val fighting=snapshot!=null && tacticalViewer(snapshot,viewer,event.grid)!=null
+                if(snapshot!=null && !fighting) {
                     // The last hostile warp can end tactics in the same committed tick.
                     val finalWarp=event.destination!=null && viewer.player.cpPaused && snapshot.navigators.values.any {
                         it.characterId==viewer.character.id.toInt() && it.generation==event.generation &&
@@ -622,7 +629,7 @@ class GamePresence(private val npcDialogue:NpcCombatDialogue?=null,
                 // The final warp can share a tick with the transition out of tactics.
                 send(viewer,(if(event.stopped)listOf(org.logh7.protocol.TacticalStopMessages.reply(
                     org.logh7.protocol.TacticalStopMessages.Stop(event.character,listOf(event.unit)),event.seconds)) else emptyList())+packet,
-                    event.grid.takeIf {event.destination==null})
+                    event.grid.takeIf {event.destination==null || fighting})
             }
     }
 

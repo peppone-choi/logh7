@@ -631,6 +631,12 @@ class GameExchangeTest {
             assertNull(game.notifyWorld(listOf(TacticsMessages.notify(2488,true))))
             game.accept(0x30,encrypted(hex("0f02"),7))
             assertFalse(delivered().any {opcode(it)==0x0f1f},"Completed tactical initialization must not loop")
+            assertNull(game.notifyWorld(listOf(TacticsMessages.notify(2487,true))),
+                "A queued entry from the previous grid must not reopen it")
+            player=player.copy(cpPaused=false)
+            assertNull(game.notifyWorld(listOf(TacticsMessages.notify(2488,true))),
+                "A queued entry must not reopen a battle that has ended")
+            player=player.copy(cpPaused=true)
             assertNotNull(game.notifyWorld(listOf(TacticsMessages.notify(2488,true))))
         } finally {game.close()}
     }

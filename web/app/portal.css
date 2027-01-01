@@ -59,11 +59,12 @@ h2 { font-size: 1.45rem; }
 .field { display: grid; grid-template-columns: minmax(0, 1fr); gap: .45rem; }
 label { font-weight: 650; }
 label, button, .portal-link { word-break: keep-all; overflow-wrap: anywhere; }
-input, button { font: inherit; min-block-size: 3rem; border: 1px solid var(--border); border-radius: .5rem; }
-input { inline-size: 100%; min-inline-size: 0; padding: .6rem .8rem; color: var(--ink); background: var(--input); }
+input, select, textarea, button { font: inherit; min-block-size: 3rem; border: 1px solid var(--border); border-radius: .5rem; }
+input, select, textarea { inline-size: 100%; min-inline-size: 0; padding: .6rem .8rem; color: var(--ink); background: var(--input); }
 button { padding: .55rem .7rem; cursor: pointer; font-weight: 650; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
-input[aria-invalid="true"] { border-color: var(--error); }
+textarea { resize: vertical; }
+:is(input, select, textarea)[aria-invalid="true"] { border-color: var(--error); }
 .password-row { display: flex; flex-wrap: wrap; gap: .65rem; }
 .password-row input { flex: 1 1 7rem; inline-size: auto; }
 .reveal { background: var(--panel); color: var(--ink); font-size: .875rem; }

@@ -120,16 +120,20 @@ class StateBackupTest(unittest.TestCase):
         accounts.write_text("qa1=kept\n")
         sanctions = accounts.with_name("accounts.properties.sanctions")
         sanctions.write_text("mute.qa1=1\n")
+        inquiries = accounts.with_name("accounts.properties.inquiries")
+        inquiries.write_text("{}")
         self.run_tool("backup", "--characters", str(self.characters), "--world", str(self.world),
                       "--session", str(self.session), "--accounts", str(accounts), "--out", str(self.archive))
         import shutil
         shutil.rmtree(self.state)  # the game-state volume is gone; the account file elsewhere survives
         accounts.write_text("qa1=newer\n")
         sanctions.write_text("mute.qa1=2\n")
+        inquiries.write_text("newer")
         self.run_tool("restore", str(self.archive), "--force")
         self.assertEqual("stocks\n", (self.world / "slot-1" / "stocks.tsv").read_text())
         self.assertEqual("qa1=kept\n", accounts.read_text())
         self.assertEqual("mute.qa1=1\n", sanctions.read_text())
+        self.assertEqual("{}", inquiries.read_text())
         replaced = next(self.archive.parent.glob("backup.replaced-*"))
         self.assertEqual("qa1=newer\n", (replaced / "accounts" / "accounts.properties").read_text())
 

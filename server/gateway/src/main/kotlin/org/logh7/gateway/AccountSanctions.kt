@@ -46,10 +46,11 @@ class AccountSanctions(private val path: Path, private val now: () -> Long = Sys
     private fun load(): Map<Entry, Long> {
         if (!Files.exists(path)) return emptyMap()
         val properties = Properties()
-        try { Files.newBufferedReader(path).use(properties::load) }
+        val text = Files.readString(path)
+        try { properties.load(text.reader()) }
         catch (failure: IllegalArgumentException) { throw IOException("invalid sanctions file: $path", failure) }
-        // The entry count tells an emptied or cut file from one without sanctions.
-        if ((properties.remove(COUNT) as String?)?.toIntOrNull() != properties.size) throw IOException("invalid sanctions file: $path")
+        // The entry count and the last line's end tell an emptied or cut file from one without sanctions.
+        if (!text.endsWith('\n') || (properties.remove(COUNT) as String?)?.toIntOrNull() != properties.size) throw IOException("invalid sanctions file: $path")
         return properties.stringPropertyNames().associate { name ->
             val kind = Kind.entries.firstOrNull { it.key == name.substringBefore('.') }
             val account = name.substringAfter('.', "")

@@ -285,3 +285,34 @@ tests:
             exp_annotations:
               summary: 'LOGH7 client disconnected by a full notification queue'
               description: 'At least one client on game-server:47901 was disconnected in ten minutes because its pending world notifications passed 128 batches or 512 KiB (slow link or a stalled request).'
+
+  - name: launcher patch failures are added up across the stages
+    interval: 1m
+    input_series:
+      - series: 'logh7_launcher_patch_download_failed_total{job="game-server",instance="failing:1"}'
+        values: '0x3 2x26'
+      - series: 'logh7_launcher_patch_apply_failed_total{job="game-server",instance="failing:1"}'
+        values: '0x3 3x26'
+      - series: 'logh7_launcher_patch_revert_failed_total{job="game-server",instance="failing:1"}'
+        values: '0x3 1x26'
+      # Three failures in the same window stay quiet.
+      - series: 'logh7_launcher_patch_download_failed_total{job="game-server",instance="few:1"}'
+        values: '0x3 3x26'
+      - series: 'logh7_launcher_patch_apply_failed_total{job="game-server",instance="few:1"}'
+        values: '0x30'
+      - series: 'logh7_launcher_patch_revert_failed_total{job="game-server",instance="few:1"}'
+        values: '0x30'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: LOGH7LauncherPatchFailuresHigh
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: LOGH7LauncherPatchFailuresHigh
+        exp_alerts:
+          - exp_labels: {job: game-server, instance: 'failing:1', severity: warning}
+            exp_annotations:
+              summary: 'LOGH7 launcher patch failures reported'
+              description: 'Player launchers reported at least 5 failed patch downloads, applies or reverts in fifteen minutes to failing:1. Compare the logh7_launcher_patch_*_failed_total counters to find the stage.'
+      - eval_time: 25m
+        alertname: LOGH7LauncherPatchFailuresHigh
+        exp_alerts: []

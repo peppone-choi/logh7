@@ -17,6 +17,8 @@ pub struct Config {
     pub resolution: Option<(u32, u32)>,
     /// 게임 화면 전체 배율. auto(기본)는 보기 창이 1080보다 높으면 높이÷1080, 1은 끄기.
     pub ui_scale: String,
+    /// 패치 실패를 알릴 포털 주소. `report_failures=true`일 때만 있고, 없으면 아무것도 보내지 않는다.
+    pub report_origin: Option<String>,
 }
 
 /// `auto` 또는 1~4 사이 수. DLL이 LOGH7_UI_SCALE로 받는다.
@@ -70,6 +72,8 @@ impl Config {
                 "login_ui",
                 "resolution",
                 "ui_scale",
+                "report_failures",
+                "report_url",
             ]
             .contains(&key)
             {
@@ -114,6 +118,16 @@ impl Config {
             "false" => false,
             _ => return Err("login_ui는 true 또는 false입니다".into()),
         };
+        let report_url = values
+            .get("report_url")
+            .filter(|v| !v.is_empty())
+            .map(|v| crate::report::parse_origin(v))
+            .transpose()?;
+        let report_origin = match values.get("report_failures").copied().unwrap_or("false") {
+            "true" => Some(report_url.ok_or("report_failures=true이면 report_url이 필요합니다")?),
+            "false" => None,
+            _ => return Err("report_failures는 true 또는 false입니다".into()),
+        };
         let resolution = values
             .get("resolution")
             .filter(|v| !v.is_empty())
@@ -130,6 +144,7 @@ impl Config {
             session,
             credential,
             login_ui,
+            report_origin,
         })
     }
 
@@ -191,6 +206,23 @@ mod tests {
         for value in ["0.5", "5", "big"] {
             assert!(Config::parse(&format!("{BASE}\nui_scale={value}"), Path::new(".")).is_err());
         }
+    }
+    #[test]
+    fn failure_reports_need_both_the_switch_and_an_address() {
+        let origin = |suffix: &str| {
+            Config::parse(&format!("{BASE}{suffix}"), Path::new(".")).map(|c| c.report_origin)
+        };
+        let url = "\nreport_url=https://portal.example/";
+        assert_eq!(origin(""), Ok(None));
+        assert_eq!(origin(url), Ok(None));
+        assert_eq!(origin(&format!("{url}\nreport_failures=false")), Ok(None));
+        assert_eq!(
+            origin(&format!("{url}\nreport_failures=true")),
+            Ok(Some("https://portal.example".into()))
+        );
+        assert!(origin("\nreport_failures=true").is_err());
+        assert!(origin(&format!("{url}\nreport_failures=yes")).is_err());
+        assert!(origin("\nreport_url=http://portal.example").is_err());
     }
     #[test]
     fn rejects_ambiguous_or_unrepresentable_configuration_without_echoing_secrets() {

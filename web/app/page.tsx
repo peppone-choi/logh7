@@ -28,6 +28,7 @@ export default async function Page() {
         <div className="registration-footer">
           <a className="portal-link" href="/password">기존 게임 비밀번호 변경</a>
           <a className="portal-link" href="/password/recovery">비밀번호 복구</a>
+          <a className="portal-link" href="/inquiry">운영자에게 문의</a>
         </div>
       </section>
     </main>

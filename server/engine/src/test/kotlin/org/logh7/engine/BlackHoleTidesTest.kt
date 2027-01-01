@@ -54,6 +54,29 @@ class BlackHoleTidesTest {
         val untouched = away.copy(tidalHour = 0)
         assertSame(untouched, BlackHoleTides.settle(galaxy, untouched, 104 * 3600L))
     }
+    @Test fun tidalLossSettlesCarriedCargoInTheSameSaveWithoutCombat() {
+        val start = SessionRules.load().startSeconds
+        val now = start + BlackHoleTides.HOUR
+        val bases = listOf(1000, 1001).map { GalaxyBase(it, 2487, 80, 0, "Base $it", 0, 20f, 86400, 0, 0f, 2f) }
+        val world = Galaxy(galaxy.systems, bases, galaxy.starts, terrain = Galaxy.manualTerrain())
+        val carrier = outfit(1, 3061).copy(kind = OutfitKind.TRANSPORT)
+        val large = TransportPackage(1, carrier.country, 1000, 1001, 1000, carrier = 1, carrierBoats = 600)
+        val single = large.copy(id = 2, supplies = 1)
+        var saved = PlanetStocks(1, 0, bases.associate { it.id to PlanetStock(it.id, 2, 0, 0, 0, 0) },
+            outfits = mapOf(1 to carrier), warehouses = mapOf(10 to OutfitWarehouse(10, 2, OutfitKind.TRANSPORT, 1000, 1)),
+            deploymentInitialized = true, nextShipId = 3, strategic = StrategicState(transports = listOf(large, single)))
+        val store = object : PlanetStockStore {
+            override fun load() = saved
+            override fun save(stocks: PlanetStocks) { saved = stocks }
+        }
+        val production = PlanetProduction(world, store, start, PlanetProductionPolicy())
+        assertEquals(listOf(large, single), production.settle(1, now).strategic.transports)
+        production.settle(1, now + BlackHoleTides.HOUR)
+        assertEquals(listOf(297, 297), boats(saved.outfits.getValue(1)))
+        assertEquals(listOf(large.copy(survivingBoats = 594)), saved.strategic.transports)
+        val reopened = PlanetProduction(world, store, start, PlanetProductionPolicy()).settle(1, now + BlackHoleTides.HOUR)
+        assertEquals(saved.strategic.transports, reopened.strategic.transports)
+    }
     @Test fun anAdjacentFleetWarpLosesBoatsOnlyWhenGravityPullsItOffCourse() {
         val base = GalaxyBase(1000, 2487, 80, 0, "Odin", 0, 20f, 86400, 0, 0f, 2f)
         val world = Galaxy(galaxy.systems, listOf(base), galaxy.starts, terrain = Galaxy.manualTerrain())

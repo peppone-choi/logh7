@@ -14,7 +14,6 @@ use std::{
 const LIMIT: usize = 256 << 20;
 
 fn https_agent(base: &str) -> Result<ureq::Agent, String> {
-    use ureq::tls::{Certificate, RootCerts, TlsConfig};
     let uri = base
         .parse::<ureq::http::Uri>()
         .map_err(|_| "HTTPS 패치 주소 형식이 올바르지 않습니다")?;
@@ -26,6 +25,24 @@ fn https_agent(base: &str) -> Result<ureq::Agent, String> {
     {
         return Err("HTTPS 패치 주소 형식이 올바르지 않습니다".into());
     }
+    let tls = system_tls()?;
+    let timeout = Some(Duration::from_secs(30));
+    Ok(ureq::Agent::config_builder()
+        .https_only(true)
+        .max_redirects(0)
+        .timeout_resolve(timeout)
+        .timeout_connect(timeout)
+        .timeout_recv_response(timeout)
+        .timeout_per_read(timeout)
+        .timeout_per_write(timeout)
+        .tls_config(tls)
+        .build()
+        .new_agent())
+}
+
+/// 시스템의 신뢰 인증서로 서버를 확인하는 TLS 설정.
+pub(crate) fn system_tls() -> Result<ureq::tls::TlsConfig, String> {
+    use ureq::tls::{Certificate, RootCerts, TlsConfig};
     let roots = rustls_native_certs::load_native_certs();
     if roots.certs.is_empty() {
         return Err("HTTPS 패치 서버를 확인할 신뢰 인증서를 읽지 못했습니다".into());
@@ -36,18 +53,7 @@ fn https_agent(base: &str) -> Result<ureq::Agent, String> {
             .iter()
             .map(|cert| Certificate::from_der(cert.as_ref()).to_owned()),
     );
-    let timeout = Some(Duration::from_secs(30));
-    Ok(ureq::Agent::config_builder()
-        .https_only(true)
-        .max_redirects(0)
-        .timeout_resolve(timeout)
-        .timeout_connect(timeout)
-        .timeout_recv_response(timeout)
-        .timeout_per_read(timeout)
-        .timeout_per_write(timeout)
-        .tls_config(TlsConfig::builder().root_certs(roots).build())
-        .build()
-        .new_agent())
+    Ok(TlsConfig::builder().root_certs(roots).build())
 }
 
 fn get_https(agent: &ureq::Agent, base: &str, relative: &str) -> Result<Vec<u8>, String> {

@@ -71,6 +71,12 @@ class FileAccounts(private val path: Path, private val reserveRemovedNames: Bool
         return true
     }
 
+    /** Checks a portal request without changing anything; a missing account costs the same time as a wrong password. */
+    fun verifyPassword(account: String, password: String): Boolean {
+        require(validName(account) && validPassword(password)) { "invalid account or password" }
+        return matchesPassword(fresh()[account], password)
+    }
+
     @Synchronized fun changePassword(account: String, currentPassword: String, newPassword: String): Boolean {
         require(validName(account) && validPassword(currentPassword) && validPassword(newPassword)) { "invalid account or password" }
         val accounts = fresh()
