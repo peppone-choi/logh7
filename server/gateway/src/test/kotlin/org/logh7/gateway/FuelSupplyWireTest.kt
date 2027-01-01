@@ -104,6 +104,9 @@ class FuelSupplyWireTest {
             assertEquals(ChatMessages.Spot(character, "[워프] 구금 중 이동 불가"), ChatMessages.spot(notice.copyOfRange(4, notice.size)))
             client.send(request(character))
             expectRefusal(client, "구금 중 보급 불가")
+            client.send(ByteBuffer.allocate(22).putShort(0x0b03).putInt(-1).putInt(-1).putInt(character).putInt(-1).putInt(-1).array())
+            client.expect(0x0356)
+            assertContentEquals(ChatMessages.invalidCommand(0x0b03, "[전략 색적] 구금 중 사용 불가"), client.expect(0x0500))
             assertEquals(before, fixture.engine.snapshot().navigators.getValue(account))
 
             fixture.engine.submit(WorldCommand.AdvanceTo(60_000L / fixture.engine.clockSpeed))
