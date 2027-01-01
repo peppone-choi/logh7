@@ -15,7 +15,7 @@ import kotlin.test.*
 class AppointmentWireTest {
     @TempDir lateinit var directory: Path
     private val galaxy=Galaxy(listOf(GalaxySystem(3,2487,4,"Home",2)),
-        listOf(GalaxyBase(1049,2487,80,0,"Home",0,20f,86400,0,0f,2f)),
+        listOf(GalaxyBase(1049,2487,80,0,"ミーミル",0,20f,86400,0,0f,2f)),
         mapOf(Power.EMPIRE to 2487,Power.ALLIANCE to 2487))
     private class State(governor:Int,galaxy:Galaxy):WorldStateCommitter {
         var players=(0..1).associate { "load-%03d".format(it) to Navigator(1,10000+it,Power.EMPIRE,2487,1000,1000,1000,
@@ -81,6 +81,7 @@ class AppointmentWireTest {
                 val bases=ByteBuffer.wrap(next(actor,0x120d))
                 assertEquals(1,bases.getShort(6).toInt());assertEquals(1049,bases.getInt(9))
                 assertEquals(1049,bases.getShort(15).toInt())
+                assertEquals("미미르",List(bases.get(17)-1) {bases.getChar(18+2*it)}.joinToString(""))
                 next(actor,0x1201)
                 actor.send(directoryQuery(4,80,55))
                 next(actor,0x1200)

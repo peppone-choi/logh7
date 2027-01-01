@@ -62,6 +62,7 @@
 #include "tactical_base_data.h"
 #include "tactical_notice_data.h"
 #include "flagship_weapon_data.h"
+#include "catalogue_group_data.h"
 #include "session_ending_data.h"
 #include "game_admission_data.h"
 #include "system_affiliation_data.h"
@@ -1130,9 +1131,12 @@ static bool tacticalNoticesTest() {
     for (size_t i = 0; i < count; ++i) {
         if (logh::tacticalNoticeFallback(118, rows[i].index, missing, rows[i].motion) != rows[i].marker ||
             logh::tacticalNoticeFallback(118, rows[i].index, "NO TABLE", rows[i].motion) != rows[i].marker ||
-            logh::tacticalNoticeFallback(118, rows[i].index, valid, rows[i].motion) != valid ||
+            // Rows 0..6 exist on the CD as cargo names, so the tactical lookup replaces them too.
+            logh::tacticalNoticeFallback(118, rows[i].index, valid, rows[i].motion) != (rows[i].index < 7 ? rows[i].marker : valid) ||
             logh::tacticalNoticeFallback(117, rows[i].index, missing, rows[i].motion) != missing ||
-            logh::tacticalNoticeFallback(118, rows[i].index, nullptr, rows[i].motion)) return false;
+            rows[i].index > 6 && logh::tacticalNoticeFallback(118, rows[i].index, nullptr, rows[i].motion)) return false;
+        // The fragment scan is a strstr, so no marker may contain another.
+        for (size_t j = 0; j < count; ++j) if (i != j && strstr(rows[i].marker, rows[j].marker)) return false;
     }
     if (strcmp(logh::tacticalMissionNotice("LOGH7_TACTICAL_MISSION_RETREAT", false), "LOGH7_TACTICAL_MISSION_PROPOSED") ||
         strcmp(logh::tacticalMissionNotice("LOGH7_TACTICAL_MISSION_RETREAT", true), "LOGH7_TACTICAL_MISSION_RETREAT") ||
@@ -1143,13 +1147,12 @@ static bool tacticalNoticesTest() {
     {
         std::string encoded;std::wstring back;
         if (!logh::encodeKoreanResource(L"[ \ub300\uc9c0 \uacf5\uaca9 ]\n\uc801 \ud589\uc131\uc758 \uc218\ube44\ub300\ub97c \uacf5\uaca9\ud569\ub2c8\ub2e4.\n\uae30\ud568 \ubb3c\uc790 100",encoded))return false;
-        if (logh::encodeKoreanResource(L"\u3042",encoded))return false;
+        if (logh::encodeKoreanResource(L"\u00e9",encoded) || logh::encodeKoreanResource(L"\ue000",encoded))return false;
         if (!logh::hasHangul(L"A\uc591") || logh::hasHangul(L"\u30e4\u30f3") || logh::hasHangul(nullptr))return false;
         logh::encodeKoreanResource(L"A\uac00",encoded);
         if (encoded.size()!=3 || encoded[0]!='A' || static_cast<unsigned char>(encoded[1])!=0xf0 || static_cast<unsigned char>(encoded[2])!=0x41)return false;
     }
-    if (logh::tacticalNoticeFallback(118, 0, missing) != missing ||
-        logh::tacticalNoticeFallback(118, 63, missing) != missing) return false;
+    if (logh::tacticalNoticeFallback(118, 63, missing) != missing) return false;
     if (strcmp(logh::tacticalNoticeFallback(118, 10, missing, 3), "LOGH7_TACTICAL_TURN") ||
         strcmp(logh::tacticalNoticeFallback(118, 10, missing, 4), "LOGH7_TACTICAL_PARALLEL") ||
         strcmp(logh::tacticalNoticeFallback(118, 10, missing, 99), "LOGH7_TACTICAL_DESTINATION") ||
@@ -1160,11 +1163,11 @@ static bool tacticalNoticesTest() {
         const BYTE native[5] = {0xe8, 0x24, 0x04, 0x06, 0x00};
         if (call + 5 + *reinterpret_cast<const unsigned*>(native + 1) != 0x522010) return false;
         if (!logh::tacticalWindowNoticeCall(call) || !logh::tacticalWindowNoticeCall(0x5104b2) ||
-            logh::tacticalWindowNoticeCall(0x4c1bb8) || logh::tacticalWindowNoticeCall(0x4c1bf9) ||
+            !logh::tacticalWindowNoticeCall(0x4c1bb8) || !logh::tacticalWindowNoticeCall(0x517b2b) || logh::tacticalWindowNoticeCall(0x4c1bf9) ||
             logh::tacticalWindowNoticeCall(0x4c19e0)) return false;
         if (strcmp(logh::tacticalNoticeFallback(118, 38, missing), "LOGH7_TACTICAL_SITUATION_ENDED") ||
             logh::tacticalNoticeFallback(118, 38, valid) != valid ||
-            logh::tacticalNoticeFallback(118, 37, missing) != missing) return false;
+            strcmp(logh::tacticalNoticeFallback(118, 37, missing), "LOGH7_TACTICAL_SITUATION_BEGAN")) return false;
         const wchar_t* body = nullptr;
         for (size_t i = 0; i < count; ++i) if (rows[i].index == 38) body = rows[i].text;
         std::string encoded; std::wstring back;
@@ -1178,6 +1181,17 @@ static bool tacticalNoticesTest() {
     const std::string mixed = std::string("[5]\x90\xed\x8a\xcd ") + rows[0].marker + rows[4].marker + "!";
     if (!logh::tacticalNoticeFragment(mixed.c_str(), decoded) ||
         decoded != std::wstring(L"[5]戦艦 ") + rows[0].text + rows[4].text + L"!") return false;
+    // 0442: the base name is UTF-16. Hangul, ASCII, Hangul whose raw UTF-16 bytes are not CP932, and a letter outside both.
+    for (const wchar_t* name : {L"하이네센", L"Heinessen", L"게른스하임", L"볼페르스도르프", L"Hé", L""}) {
+        std::string narrow;
+        logh::formatNameArgument(name, narrow);
+        const std::string occupied = std::string(logh::tacticalNoticeFallback(118, 4, "cargo")) + narrow +
+            logh::tacticalNoticeFallback(118, 5, "cargo");
+        if (!logh::tacticalNoticeFragment(occupied.c_str(), decoded) ||
+            decoded != std::wstring(L"거점 점령: ") + name + L" - 아군이 점령했습니다.\n") return false;
+    }
+    std::string unheld;
+    if (strcmp(logh::formatNameArgument(L"Aéééééééééééééé", unheld), "A??????????????") || *logh::formatNameArgument(nullptr, unheld)) return false;
     const std::string invalid = std::string("\x81") + rows[0].marker;
     decoded = L"unchanged";
     return !logh::tacticalNoticeFragment(invalid.c_str(), decoded) && decoded == L"unchanged";
@@ -1468,6 +1482,64 @@ static bool runtimeKoreanGlyphTest() {
         return false;
     size_t none=0;
     return !logh::koreanGlyphIndex(0x3042,none) && !logh::koreanGlyphIndex(0xae41,none,false);
+}
+// Player names: Hangul mixed with kanji and full-width marks, Japanese alone, and what CP932 cannot hold.
+static bool runtimeNameTest() {
+    for (const wchar_t* name : {L"김漢（하）ヤン",L"ヤン・ウェンリー",L"楊威利",L"뷁쀍é이",L"é"}) {
+        std::string narrow;std::wstring wide;
+        if (!logh::narrowRuntimeName(name,narrow) || !logh::japaneseFragment(narrow.c_str(),wide) || wide!=name) return false;
+    }
+    std::string narrow;
+    if (!logh::narrowRuntimeName(L"ééééééééééééé",narrow) || narrow.size()!=58 || logh::narrowRuntimeName(L"éééééééééééééé",narrow)) return false;
+    return !logh::narrowRuntimeName(L"Yang",narrow) && !logh::narrowRuntimeName(L"",narrow) && !logh::narrowRuntimeName(nullptr,narrow);
+}
+static int officeCardSeenDepartment;
+static void* officeCardSeenPerson;
+static int __cdecl officeCardRecorder(int department,void* person) {
+    officeCardSeenDepartment=department;officeCardSeenPerson=person;
+    return 0x1234;
+}
+// 004f69fa keeps the person at [esp+14] before the push; 004f5d8e keeps it in ebx. Both must give back the whole stack.
+static bool officeCardThunksTest() {
+    logh::officeCardNameTarget=officeCardRecorder;
+    int listPerson=0,detailPerson=0,answer=0,before=0,after=0;
+    void* person=&listPerson;
+    __asm {
+        mov before, esp
+        mov eax, person
+        sub esp, 20h
+        mov dword ptr [esp+14h], eax
+        push 12
+        call logh::officeCardListName
+        mov answer, eax
+        add esp, 20h
+        mov after, esp
+        mov esp, before
+    }
+    if (answer!=0x1234 || before!=after || officeCardSeenDepartment!=12 || officeCardSeenPerson!=&listPerson) return false;
+    person=&detailPerson;answer=0;
+    __asm {
+        mov before, esp
+        mov ebx, person
+        push 14
+        call logh::officeCardDetailName
+        mov answer, eax
+        mov after, esp
+        mov esp, before
+    }
+    logh::officeCardNameTarget=nullptr;
+    return answer==0x1234 && before==after && officeCardSeenDepartment==14 && officeCardSeenPerson==&detailPerson;
+}
+static bool catalogueGroupsTest() {
+    for (const auto& row : logh::catalogueGroupPushes) {
+        if (row.native-row.held!=(row.native==120 ? 7 : 5)) return false;
+        for (const auto& other : logh::catalogueGroupPushes) if (&row!=&other && row.push==other.push) return false;
+    }
+    // A unit commander card takes the unit's name only from a cached unit of the card's own kind.
+    BYTE unit[28]={};
+    if (logh::officeCardNameKind(1,11,nullptr)!=2 || logh::officeCardNameKind(1,11,unit)!=1 || logh::officeCardNameKind(1,13,unit)!=2) return false;
+    unit[4]=3;
+    return logh::officeCardNameKind(1,14,unit)==1 && logh::officeCardNameKind(0,14,nullptr)==0 && logh::officeCardNameKind(2,15,unit)==2;
 }
 static int homeSpotLabelTest() {
     // Captured 0321: residence facility kind 16, spot kind 12, ID 10493213; 0e00 owner 10010.
@@ -1975,6 +2047,8 @@ static int runGuard(int argc, wchar_t** argv) {
     if (!logh::groundPanelFriendly(1,false,true) || logh::groundPanelFriendly(2,true,true) ||
         !logh::groundPanelFriendly(0,true,true) || logh::groundPanelFriendly(0,true,false)) return 270;
     if(!runtimeKoreanGlyphTest())return 95;
+    if(!runtimeNameTest())return 177;
+    if(!catalogueGroupsTest() || !officeCardThunksTest())return 178;
     if(!environmentShaderTest())return 96;
     if(!fortressMenuAuthorityTest())return 97;
     if(!commanderMenuTest())return 196;
@@ -2365,7 +2439,8 @@ static int runGuard(int argc, wchar_t** argv) {
     if (logh::portraitLineBreak(L"가나다라마바사아")!=L"가나다라마바사아" ||
         logh::portraitLineBreak(L"가나다라마바사아／大将")!=L"가나다라마바사아\n／大将" ||
         logh::portraitLineBreak(L"123456789012345가")!=L"123456789012345\n가" ||
-        logh::portraitLineBreak(L"日本 ABC 한글／少佐")!=L"日本 ABC 한글／\n少佐") return 211;
+        logh::portraitLineBreak(L"日本 ABC 한글／少佐")!=L"日本 ABC 한글／\n少佐" ||
+        logh::portraitLineBreak(L"뷁쀍é이뷁쀍é이뷁／少佐")!=L"뷁쀍é이뷁쀍é이\n뷁／少佐") return 211;
     std::wstring inputResult=L"unchanged";
     if (!logh::inputFragment("ABC 123",inputResult) || inputResult!=L"ABC 123") return 201;
     if (logh::inputFragment("\x81",inputResult,949) || inputResult!=L"ABC 123") return 202;

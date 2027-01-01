@@ -146,7 +146,7 @@ class CountrySelectionWireTest {
         val fezzan=2001
         val world=Galaxy(listOf(GalaxySystem(3,2487,4,"Empire",2),GalaxySystem(4,2488,4,"Alliance",3),
             GalaxySystem(5,2489,4,"Neutral",1)),listOf(
-            GalaxyBase(neutralBase,2489,80,0,"Free Port",0,20f,86400,0,0f,2f),
+            GalaxyBase(neutralBase,2489,80,0,"ミーミル",0,20f,86400,0,0f,2f),
             GalaxyBase(fezzan,2489,80,0,"フェザーン",0,20f,86400,0,0f,2f)),
             mapOf(Power.EMPIRE to 2487,Power.ALLIANCE to 2488),
             unaffiliatedStart=UnaffiliatedStart(2489,ShipStyleId("alliance")))
@@ -202,7 +202,7 @@ class CountrySelectionWireTest {
                     },"Missing observer clock response or disconnect")
                 } else {
                     through(client,0x0b0b)
-                    assertTrue(reply().contains("Free Port 확보"))
+                    assertTrue(reply().contains("미미르 확보"))
                     val after=f.engine.snapshot()
                     assertEquals(Allegiance.Independent(id),after.planetStocks?.bases?.get(neutralBase)?.owner)
                     val bootstrap=WorldBootstrap(world)
