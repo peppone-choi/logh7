@@ -754,8 +754,12 @@ class GamePresence(private val npcDialogue:NpcCombatDialogue?=null,
     }
     @Synchronized fun detail(connection: String, id: Int): Member? {
         val viewer = members[connection] ?: return null
-        return members.values.singleOrNull { it.character.id == id.toLong() &&
-            it.player.generation == viewer.player.generation && (it.connection == connection || visible(viewer, it)) }
+        val target = members.values.singleOrNull { it.character.id == id.toLong() &&
+            it.player.generation == viewer.player.generation && (it.connection == connection || visible(viewer, it)) } ?: return null
+        val alias = shown(target)
+        // The profile must not name the person, duties or outfit behind the identity the room shows.
+        return if (target.connection == connection || alias === target.character) target
+            else target.copy(character = alias, offices = emptyList(), outfit = 0)
     }
     @Synchronized fun spotPortrait(connection:String,id:Int): CharacterMessages.Generate? {
         val viewer=members[connection] ?: return null
@@ -817,10 +821,16 @@ class GamePresence(private val npcDialogue:NpcCombatDialogue?=null,
     private fun shown(member: Member): CharacterMessages.Generate = disguise(member.character.id.toInt())?.let { (alias, power) ->
         member.character.copy(surname = alias, givenName = "", power = power,
             shipKind = org.logh7.engine.Flagships.forType(power, member.character.shipType).kind) } ?: member.character
-    fun character(member: Member) = shown(member).let { c -> BootstrapMessages.character(c, member.player.pcp,
-        member.player.mcp, member.player.spotId, member.player.spotOwner, member.player.returnBase,
-        if (c === member.character) member.offices else emptyList(),
-        if (c === member.character) politicianCardForWire(c,member.player) else null) }
+    /** A viewer of another actual country gets the public record: CP and the return base read 0, as in the 034f list. */
+    fun character(member: Member, viewer: Member): ByteArray {
+        val c = shown(member); val real = c === member.character; val player = member.player
+        val friendly = viewer.connection == member.connection ||
+            viewer.player.country != null && viewer.player.country == player.country
+        return BootstrapMessages.character(if (friendly) c else WorldCharacters.publicRecord(c),
+            if (friendly) player.pcp else 0, if (friendly) player.mcp else 0, player.spotId, player.spotOwner,
+            if (friendly) player.returnBase else 0, if (real) member.offices else emptyList(),
+            if (real) politicianCardForWire(c,player) else null)
+    }
     fun unit(member: Member) = BootstrapMessages.unit(shown(member).let { c -> if (c === member.character) c.copy(shipKind=member.player.hull?.kind ?: c.shipKind) else c },member.player.grid,member.player.cruise,
         member.player.baseId,member.player.mode,member.outfit,member.player.supplies,if(member.player.hull?.hp?.let {it<100}==true)1 else 0)
     private fun location(previous: Member?, member: Member, seconds: Long) {
@@ -836,12 +846,12 @@ class GamePresence(private val npcDialogue:NpcCombatDialogue?=null,
         val flagshipChanged=old.hull?.kind!=next.hull?.kind || (old.hull?.hp?.let {it<100}==true)!=(next.hull?.hp?.let {it<100}==true) ||
             old.supplies!=next.supplies
         if (!changedBase && old.grid == next.grid && old.cruise == next.cruise && previous.outfit == member.outfit && !flagshipChanged) return
-        val messages = listOf(BootstrapMessages.unit(member.character.copy(shipKind=member.player.hull?.kind ?: member.character.shipKind), next.grid, next.cruise, next.baseId, next.mode, member.outfit,next.supplies,if(next.hull?.hp?.let {it<100}==true)1 else 0)) +
+        val messages = listOf(unit(member)) +
             if (changedBase) listOf(org.logh7.protocol.PlaceMessages.dockNotification(next.characterId,
                 next.baseId, next.mode, seconds, next.spotId, if (next.spotId == 0) next.characterId else next.spotOwner)) else emptyList()
         members.values.filter { visible(it, member) }.forEach { send(it, messages) }
     }
-    private fun refresh(before: List<Member>, after: List<Member>): List<ByteArray> {
+    private fun refresh(viewer: Member, before: List<Member>, after: List<Member>): List<ByteArray> {
         val remaining = after.map { it.player.unitId }.toSet()
         val leaving = before.map { it.player.unitId }.filter { it !in remaining }
         // 004bece0 removes characters by unit ID; the CD reader accepts at most 70 IDs.
@@ -850,7 +860,7 @@ class GamePresence(private val npcDialogue:NpcCombatDialogue?=null,
         // 0356 only updates existing slots. Enter-grid transactions import newly seen characters.
         // Do not resend the viewer's own character: a queued notification must not roll back its CP.
         return removed + LoginMessages.sessionMessage(0x0b09, byteArrayOf(0)) +
-            after.flatMap { listOf(character(it),unit(it)) } + LoginMessages.sessionMessage(0x0b0a, byteArrayOf(0))
+            after.flatMap { listOf(character(it,viewer),unit(it)) } + LoginMessages.sessionMessage(0x0b0a, byteArrayOf(0))
     }
     @Synchronized fun update(member: Member, seconds: Long = 0): Update {
         val previous = members[member.connection]
@@ -860,15 +870,10 @@ class GamePresence(private val npcDialogue:NpcCombatDialogue?=null,
             members.values.filter { it.connection != member.connection }.all { visible(previous, it) == visible(member, it) }) {
             members[member.connection] = member
             if(!sameBattlefield(previous.player,member.player))combatHails.remove(member.connection)
-            val before = character(previous)
-            val after = character(member)
-            if (!before.contentEquals(after)) {
-                val shownCharacter = shown(member)
-                val changed = BootstrapMessages.changedCharacter(shownCharacter, member.player.pcp,
-                    member.player.mcp, member.player.spotId, member.player.spotOwner, member.player.returnBase,
-                    if (shownCharacter === member.character) member.offices else emptyList(),
-                    if (shownCharacter === member.character) politicianCardForWire(shownCharacter,member.player) else null)
-                members.values.filter { visible(it, member) }.forEach { send(it, listOf(changed)) }
+            members.values.filter { visible(it, member) }.forEach { viewer ->
+                val after = character(member, viewer)
+                if (!character(previous, viewer).contentEquals(after))
+                    send(viewer, listOf(BootstrapMessages.changedCharacter(after)))
             }
             location(previous, member, seconds)
             return Update(peers(member), emptyList())
@@ -886,12 +891,12 @@ class GamePresence(private val npcDialogue:NpcCombatDialogue?=null,
             val old = before[viewer.connection].orEmpty()
             val next = peers(viewer)
             if (old.map { it.character to it.player } != next.map { it.character to it.player })
-                send(viewer, refresh(old, next))
+                send(viewer, refresh(viewer, old, next))
         }
         location(previous, member, seconds)
         return Update(newPeers, if (previous != null && (previous.player.grid != member.player.grid ||
             oldPeers.map { it.character.id } != newPeers.map { it.character.id }))
-            refresh(oldPeers, newPeers) else emptyList())
+            refresh(member, oldPeers, newPeers) else emptyList())
     }
     /**
      * A flagship sunk inside a breached fortress (FortressArmor): the docked owner gets no combat impact, so move the
@@ -939,13 +944,13 @@ class GamePresence(private val npcDialogue:NpcCombatDialogue?=null,
             val country=viewer.player.country ?: continue
             val ids=stocks.outfits.values.filter {it.country==country && it.positionIn(world.galaxy).grid==grid}.map {it.id}
             send(viewer,ids.chunked(100).map {world.outfits(it,stocks)}+
-                world.gridOutfits(org.logh7.protocol.OutfitMessages.GridQuery(grid,viewer.character.power,0),stocks,country)+refresh(peers(viewer),peers(viewer)))
+                world.gridOutfits(org.logh7.protocol.OutfitMessages.GridQuery(grid,viewer.character.power,0),stocks,country)+refresh(viewer,peers(viewer),peers(viewer)))
         }
     }
     /** Native 032b only fills the detail slot; 0b0a's 004c2a80(1) merges the last 032b into the
      * 100-row outfit list. Re-sending the current peers keeps its character import unchanged. */
     @Synchronized fun outfitListRefresh(connection: String): List<ByteArray> =
-        members[connection]?.let { refresh(peers(it), peers(it)) }.orEmpty()
+        members[connection]?.let { refresh(it, peers(it), peers(it)) }.orEmpty()
     @Synchronized fun remove(connection: String) {
         motionPaths.keys.removeIf { it.first==connection }
         groundResultNotices.remove(connection)
@@ -953,7 +958,7 @@ class GamePresence(private val npcDialogue:NpcCombatDialogue?=null,
         val leaving = members[connection] ?: return
         val affected = members.values.filter { visible(it, leaving) }.associateWith(::peers)
         members.remove(connection)
-        affected.forEach { (viewer, before) -> send(viewer, refresh(before, peers(viewer))) }
+        affected.forEach { (viewer, before) -> send(viewer, refresh(viewer, before, peers(viewer))) }
     }
 }
 

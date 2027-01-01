@@ -139,6 +139,11 @@ static void __cdecl receivedPlanetConditions(void* world) {
     }
     if (!info.count) return;
     auto record = logh::findPlanetCondition(static_cast<BYTE*>(world) + 0x3facf4, info.ids[info.index], info.grid);
+    // Occupied while open: drop the former owner's officers and ask again from the menu frame.
+    if (record && info.conditionsReady && logh::planetOwnerChanged(info.condition,record)) {
+        info.governor={};info.garrison={};planetOfficeWire.abandon();
+        info.requestedAt=GetTickCount64();
+    }
     if (record) { memcpy(info.condition, record, sizeof(info.condition)); info.conditionsReady = true; info.displayed = false; }
 }
 static logh::FacilityMenuRefresh facilityMenuRefresh;

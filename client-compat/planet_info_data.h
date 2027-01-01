@@ -193,6 +193,10 @@ struct PlanetOfficeLookup {
         else {++page;state=sending;}
     }
 };
+// Governor and garrison answers belong to the owner they were asked for. Author: Peppone Choi.
+inline bool planetOwnerChanged(const unsigned char* before,const unsigned char* after) {
+    return before[4]!=after[4] || before[5]!=after[5];
+}
 // 034f echoes the card but not the page, so a late page cannot be told apart
 // from the page just requested. Allow one query on the wire across retargeting
 // and reopening; a reply to an abandoned query only releases the slot.
