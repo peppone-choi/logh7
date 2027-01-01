@@ -30,7 +30,11 @@ static const unsigned tacticalNoticeCalls[] = {0x50e0cc, 0x50e0fb, 0x50eaf1, 0x5
     // 0425 NotifyWarpedShip (004c1990): a departing unit matched a grid player's flagship (118/57, CD group has 0..6).
     0x4c19e0,
     // 0f1f flag 0 (byte 0 != 1 at 004c1baa): 118/38 NO DATA reaches the mode-5 modal via 00517af0 (work/fortress-ui-evidence).
-    0x4c1be7};
+    0x4c1be7,
+    // Same modal: 0f1f flag 1 (118/37), no own flagship (118/36) and the title (118/0, a cargo name on this CD).
+    0x4c1bb8, 0x50d2e9, 0x517b2b,
+    // 0442 occupation (118/4 + name + 118/5 or 6), 0412 sortie (118/1), 040d formation (118/30, 45), blocked path (118/31).
+    0x4bec59, 0x4bec7d, 0x50fdc1, 0x51027f, 0x5102c3, 0x50ecb3};
 // Window callers (logh::tacticalWindowNoticeCalls) show text outside the chat log, so the chat marker would show raw
 // (0x5104b2 seen 2026-11-03, work/fortress-tab-20261103): they get the catalogue's private CP932 form instead.
 static const char* tacticalWindowNotice(unsigned index, const char* marker) {

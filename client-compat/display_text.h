@@ -1,6 +1,7 @@
 // Lossless names inside display-only native ANSI CStrings. Author: Peppone Choi.
 // These escaped segments never replace input, network or saved strings.
 #pragma once
+#include "korean_text.h"
 #include <string>
 #include <cstring>
 #include <cwchar>
@@ -36,6 +37,13 @@ inline bool storeDisplayName(const wchar_t* text,std::string& result,unsigned ca
     stored+='\x1f';
     result.swap(stored);
     return true;
+}
+// A runtime (not catalogue) wide text narrowed for the CD's CP932 decode. False leaves ASCII and unstorable text native.
+// The escaped form takes four bytes a unit, so it is limited to the 13 units of a native name field: some callers copy
+// the narrow name into a 128-byte stack array (namecard question).
+static constexpr unsigned runtimeNameUnits=14;
+inline bool narrowRuntimeName(const wchar_t* text,std::string& out) {
+    return hasWideText(text) && (encodeKoreanResource(text,out) || storeDisplayName(text,out,runtimeNameUnits));
 }
 inline int displayHex(wchar_t ch) {
     if (ch>=L'0' && ch<=L'9') return ch-L'0';

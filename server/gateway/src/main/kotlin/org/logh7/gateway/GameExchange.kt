@@ -397,7 +397,7 @@ class GameExchange(
                 if(result.changed && player!=null) {
                     val updated=checkNotNull(currentCharacter(account))
                     publication=Publication(updated,player,false)
-                    val name=bootstrap.galaxy.bases.single {it.id==player.baseId}.name
+                    val name=KoreanDisplayNames.base(bootstrap.galaxy.bases.single {it.id==player.baseId}.name)
                     val baseIds=listOf(player.baseId)
                     val packets=listOf(bootstrap.conditions(baseIds,result.stocks),bootstrap.places(baseIds,result.stocks,gameSeconds()))
                     presence?.refreshBaseOwnership(player.generation,connection,packets)
@@ -2593,7 +2593,7 @@ class GameExchange(
                                                 stocks.bases.values.filter {it.country!=null && it.country!=country}.map {it.baseId}
                                                 else org.logh7.engine.FundActions.governed(world.galaxy,stocks,character.id.toInt(),country,card=query.card)
                                             return@thenApply org.logh7.protocol.StrategyActionMessages.selections(query,ids.filter {it>query.target}.sorted().take(200)
-                                                .map {id->org.logh7.protocol.StrategyActionMessages.Selection(id,world.galaxy.bases.singleOrNull {it.id==id}?.name?.take(12) ?: "$id")})
+                                                .map {id->org.logh7.protocol.StrategyActionMessages.Selection(id,world.galaxy.bases.singleOrNull {it.id==id}?.name?.let(KoreanDisplayNames::base) ?: "$id")})
                                         }
                                         if(query.command==org.logh7.engine.FundActions.FUNDS) {
                                             // 資金投入 targets: governed planets, the two confidence choices, or same-side candidates.
@@ -2603,7 +2603,7 @@ class GameExchange(
                                                 .filter {org.logh7.engine.FundActions.canSupport(stocks, character.id.toInt(), country, it)}.map {it.id}.toSet()
                                             val rows=when(query.value) {
                                                 0 -> org.logh7.engine.FundActions.governed(world.galaxy,stocks,character.id.toInt(),country).filter {it>query.target}
-                                                    .map {id->org.logh7.protocol.StrategyActionMessages.Selection(id,world.galaxy.bases.singleOrNull {it.id==id}?.name?.take(12) ?: "$id")}
+                                                    .map {id->org.logh7.protocol.StrategyActionMessages.Selection(id,world.galaxy.bases.singleOrNull {it.id==id}?.name?.let(KoreanDisplayNames::base) ?: "$id")}
                                                 1 -> if(org.logh7.engine.FundActions.hasConfidenceIncumbent(world.galaxy,stocks,country))
                                                     listOf(1 to "지지",2 to "불지지").filter {it.first>query.target}
                                                         .map {org.logh7.protocol.StrategyActionMessages.Selection(it.first,it.second)}
@@ -2743,7 +2743,7 @@ class GameExchange(
                                                 return@thenApply org.logh7.protocol.StrategyActionMessages.selections(query,rows.map {(card,seat)->
                                                     val baseId=inventory.outfits[seat]?.baseId ?: seat
                                                     org.logh7.protocol.StrategyActionMessages.Selection(seat*512+card,
-                                                        (world.galaxy.bases.singleOrNull {it.id==baseId}?.name ?: "#$seat").take(12))})
+                                                        (world.galaxy.bases.singleOrNull {it.id==baseId}?.name?.let(KoreanDisplayNames::base) ?: "#$seat").take(12))})
                                             }
                                             val pairs=proposalPairs(inventory,me).filter {it.first>query.target}.take(200)
                                             return@thenApply org.logh7.protocol.StrategyActionMessages.selections(query,pairs.mapNotNull {(id,_,_)->
@@ -3151,7 +3151,7 @@ class GameExchange(
                                     })
                                     28 -> org.logh7.protocol.AppointmentDirectoryMessages.bases(query,selected.map {id ->
                                         val base=world.galaxy.bases.single {it.id==id}
-                                        org.logh7.protocol.AppointmentDirectoryMessages.Base(base.id,base.grid,base.name)
+                                        org.logh7.protocol.AppointmentDirectoryMessages.Base(base.id,base.grid,KoreanDisplayNames.base(base.name))
                                     })
                                     4 -> {
                                         requireNotNull(role) {"No appointment authority at selected seat"}

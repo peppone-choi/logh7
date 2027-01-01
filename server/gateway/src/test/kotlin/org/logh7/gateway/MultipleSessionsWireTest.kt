@@ -38,7 +38,7 @@ class MultipleSessionsWireTest {
         val account = "load-000"
         val financeGalaxy = Galaxy(galaxy.systems, listOf(
             galaxy.bases[0].copy(id = capital, name = Capital.EMPIRE.baseName), galaxy.bases[1],
-            galaxy.bases[0].copy(id = province, name = "Province"),
+            galaxy.bases[0].copy(id = province, name = "ミーミル"),
         ), mapOf(Power.EMPIRE to 2487, Power.ALLIANCE to 2015))
         val registry = GameSessionDirectory()
         fun next(client: SyntheticClient, opcode: Int): ByteBuffer {
@@ -98,7 +98,10 @@ class MultipleSessionsWireTest {
             assertEquals(balance, next(client, 0x1200).getInt(29))
             val rows = next(client, 0x1202)
             assertEquals(if (governed) 1 else 0, rows.get(6).toInt())
-            if (governed) assertEquals(province, rows.getInt(7))
+            if (governed) {
+                assertEquals(province, rows.getInt(7))
+                assertEquals("미미르", List(rows.get(11) - 1) { rows.getChar(12 + 2 * it) }.joinToString(""))
+            }
             next(client, 0x1201)
         }
         fun invest(client: SyntheticClient, balance: Int? = null) {
