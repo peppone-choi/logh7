@@ -782,6 +782,14 @@ class GameExchangeTest {
             val refusedDock = refusedNotice(command, org.logh7.engine.NavigationRejection.BUSY, detained)
             assertEquals(ChatMessages.Spot(1001, "[기항] $text"), ChatMessages.spot(refusedDock.copyOfRange(4, refusedDock.size)))
         }
+        val spotMove = PlaceMessages.moved(move, 0, 0, 0).copyOfRange(4, 30)
+        val search = ByteBuffer.allocate(22).putShort(0x0b03).putInt(-1).putInt(-1).putInt(1001).putInt(-1).putInt(-1).array()
+        for ((detained, text) in listOf(true to "구금 중 이동 불가", false to "동행 인물·재편성 대기"))
+            assertContentEquals(ChatMessages.invalidCommand(0x0e00, "[시설 이동] $text"),
+                refusedNotice(spotMove, org.logh7.engine.NavigationRejection.BUSY, detained))
+        for ((detained, text) in listOf(true to "구금 중 사용 불가", false to "동행 인물·재편성 대기"))
+            assertContentEquals(ChatMessages.invalidCommand(0x0b03, "[전략 색적] $text"),
+                refusedNotice(search, org.logh7.engine.NavigationRejection.BUSY, detained))
         pending = CompletableFuture()
         game.accept(0x30, encrypted(departure, sequence))
         val woundedDeparture = assertNotNull(game.takePendingWorld())

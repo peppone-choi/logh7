@@ -599,7 +599,7 @@ class GameExchange(
             NavigationRejection.CARD -> "함장 카드 필요"
             NavigationRejection.TACTICAL -> "전술 중 사용 불가"
             NavigationRejection.WOUNDED -> "부상 회복까지 대기"
-            NavigationRejection.BUSY -> "구금 중 사용 불가"
+            NavigationRejection.BUSY -> if (result.blockedByDetention) "구금 중 사용 불가" else FLEET_BUSY
             else -> "현재 사용 불가"
         }
         return ChatMessages.invalidCommand(0x0b03, "[전략 색적] $reason")
@@ -614,18 +614,18 @@ class GameExchange(
             NavigationRejection.SUPPLYING -> "이미 보급 중입니다"
             NavigationRejection.TRAVELLING -> "이동 완료까지 대기"
             NavigationRejection.WOUNDED -> "부상 회복까지 대기"
-            NavigationRejection.BUSY -> if (result.blockedByDetention) "구금 중 보급 불가" else "현재 보급 불가"
+            NavigationRejection.BUSY -> if (result.blockedByDetention) "구금 중 보급 불가" else FLEET_BUSY
             else -> "현재 보급 불가"
         }
         return ChatMessages.invalidCommand(0x0b02, "[연료 보급] $reason")
     }
-    private fun spotMoveRefusal(rejection: NavigationRejection?): ByteArray {
-        val reason = when (rejection) {
+    private fun spotMoveRefusal(result: NavigationResult): ByteArray {
+        val reason = when (result.rejection) {
             NavigationRejection.BASE -> "먼저 거점에 기항하세요"
             NavigationRejection.ACCESS -> "입장 권한 없음"
             NavigationRejection.SPOT -> "다른 장소를 선택하세요"
             NavigationRejection.CP -> "PCP/MCP 부족"
-            NavigationRejection.BUSY -> "구금 중 이동 불가"
+            NavigationRejection.BUSY -> if (result.blockedByDetention) "구금 중 이동 불가" else FLEET_BUSY
             NavigationRejection.TACTICAL -> "전술 중 이동 불가"
             NavigationRejection.SUPPLYING -> "보급 완료까지 대기"
             NavigationRejection.TRAVELLING -> "이동 완료까지 대기"
@@ -1404,7 +1404,7 @@ class GameExchange(
                                     if (player.spotId == 0) player.characterId else player.spotOwner)) else emptyList()) + completedWork(result, character) +
                                 when {
                                     accepted -> emptyList()
-                                    move != null -> listOf(spotMoveRefusal(result.rejection))
+                                    move != null -> listOf(spotMoveRefusal(result))
                                     dock != null && dock.base != 0 -> listOf(dockRefusal(player.characterId, result, seconds))
                                     else -> emptyList()
                                 }
