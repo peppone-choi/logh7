@@ -147,13 +147,13 @@ class Gateway(private val captureDirectory: Path? = null, private val accounts: 
         val tickets = sessionDirectory?.tickets ?: SessionTickets()
         val presence = if (world != null && navigation != null) GamePresence(npcDialogue,npcProfiles) else null
         livePresence = presence
-        presence?.disguise ={ id -> navigation?.snapshot()?.let {snapshot->
-            val stocks=snapshot.planetStocks
-            val player=snapshot.navigators.values.singleOrNull {it.characterId==id && it.generation==snapshot.session?.generation}
-            if(stocks==null || player==null)null else org.logh7.engine.EspionageActions.disguise(stocks,player)
-        }?.let {
-            org.logh7.engine.EspionageActions.aliases[it.alias] to org.logh7.engine.CountryCatalogLoader.current()
-                .nativePower(org.logh7.engine.Allegiance.Country(it.country)) } }
+        val disguises=DisguiseIdentities()
+        presence?.committed={player->navigation?.snapshot()?.navigators?.values?.firstOrNull {
+            it.characterId==player.characterId && it.generation==player.generation}}
+        presence?.disguise={player->navigation?.snapshot()?.let {snapshot->
+            snapshot.planetStocks?.let {org.logh7.engine.EspionageActions.disguise(it,player)}?.let {d->
+                disguises.of(player.generation,d) {snapshot.navigators.entries.firstOrNull {
+                    it.value.characterId==d.character && it.value.generation==player.generation}?.key.orEmpty()} } } }
         tacticalEndSubscription = presence?.let { p -> navigation!!.observeTacticalEnds { event ->
             navigation.snapshot()?.let { snapshot -> p.tacticalEnd(event,snapshot) }
         } }

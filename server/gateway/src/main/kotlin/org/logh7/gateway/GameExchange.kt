@@ -345,6 +345,8 @@ class GameExchange(
             .singleOrNull {it.character.id.toInt()==id}?.character
         return data?.let {WorldCharacters.view(it,snapshot)}
     }
+    /** The identity a person in sight shows while infiltrating; null when the person shows its own. */
+    private fun forgedCharacter(player:org.logh7.engine.Navigator?)=player?.let {presence?.disguise?.invoke(it)}?.character
     private fun currentCharacter(account:String):CharacterMessages.Generate? = characters.character(account)?.let {
         WorldCharacters.view(it,navigation?.snapshot())
     }
@@ -1909,8 +1911,10 @@ class GameExchange(
                         val profiles=(WorldCharacters.profiles(characters.profiles(),snapshot).values+
                             WorldCharacters.governmentProfiles(snapshot)).associateBy {it.character.id.toInt()}
                         val viewer=profiles[actor.id.toInt()];val subject=profiles[id]
+                        val forged=if(WorldCharacters.mayReadPrivateDetail(viewer,subject))null else presence?.forgedDetail(connection,id)
                         // A listed candidate can defect or be deleted before the click; refuse without closing the session.
-                        if(target==null || !WorldCharacters.mayReadPrivateDetail(viewer,subject))
+                        if(forged!=null)BootstrapMessages.character(forged,0,0)
+                        else if(target==null || !WorldCharacters.mayReadPrivateDetail(viewer,subject))
                             ChatMessages.invalidCommand(opcode,"[인물 조회] 소속이 다르거나 없는 인물은 상세 정보를 볼 수 없습니다.")
                         else {
                             val country=WorldCharacters.friendlyCountry(viewer,subject)
@@ -2534,10 +2538,11 @@ class GameExchange(
                                             val here=players.values.filter {it.generation==me.generation && it.characterId!=me.characterId &&
                                                 !org.logh7.engine.BattleDeath.deceased(inventory,it.characterId) &&
                                                 it.characterId>query.target && me.spotId!=0 && it.grid==me.grid && it.baseId==me.baseId &&
-                                                it.spotId==me.spotId && it.spotOwner==me.spotOwner}.map {it.characterId}.toSet()
+                                                it.spotId==me.spotId && it.spotOwner==me.spotOwner}.associateBy {it.characterId}
                                             return@thenApply org.logh7.protocol.StrategyActionMessages.selections(query,
                                                 characters.registeredCharacters().filter {it.id.toInt() in here}.map {currentCharacterById(it.id.toInt()) ?: it}
-                                                    .sortedBy {it.id}.take(200).map {org.logh7.protocol.StrategyActionMessages.Selection(it.id.toInt(),it.surname,it.rank)})
+                                                    .sortedBy {it.id}.take(200).map {forgedCharacter(here[it.id.toInt()]) ?: it}
+                                                    .map {org.logh7.protocol.StrategyActionMessages.Selection(it.id.toInt(),it.surname,it.rank)})
                                         }
                                         if(query.command in 10..13) {
                                             // 会談/談話 directory: same-side people stationed at the requester's base (online or not).
@@ -2545,10 +2550,11 @@ class GameExchange(
                                             val me=checkNotNull(players[identity.account])
                                             val here=players.values.filter {it.generation==me.generation && it.characterId!=me.characterId &&
                                                 it.characterId>query.target && me.baseId!=0 && me.country!=null && it.country==me.country && it.grid==me.grid &&
-                                                it.baseId==me.baseId}.map {it.characterId}.toSet()
+                                                it.baseId==me.baseId}.associateBy {it.characterId}
                                             return@thenApply org.logh7.protocol.StrategyActionMessages.selections(query,
                                                 characters.registeredCharacters().filter {it.id.toInt() in here}.map {currentCharacterById(it.id.toInt()) ?: it}
-                                                    .sortedBy {it.id}.take(200).map {org.logh7.protocol.StrategyActionMessages.Selection(it.id.toInt(),it.surname,it.rank)})
+                                                    .sortedBy {it.id}.take(200).map {forgedCharacter(here[it.id.toInt()]) ?: it}
+                                                    .map {org.logh7.protocol.StrategyActionMessages.Selection(it.id.toInt(),it.surname,it.rank)})
                                         }
                                         if(query.command==org.logh7.engine.SuccessionActions.DESIGNATE) {
                                             // 後継指名: living empire characters other than the emperor, in the current line of succession.
@@ -2621,10 +2627,11 @@ class GameExchange(
                                             val me=checkNotNull(players[identity.account]);val coup=snapshot?.planetStocks?.social?.coup
                                             val here=players.values.filter {it.generation==me.generation && it.characterId!=me.characterId &&
                                                 it.characterId>query.target && me.baseId!=0 && me.country!=null && it.country==me.country && it.baseId==me.baseId &&
-                                                it.spotId==me.spotId && coup?.plotOf(it.characterId)==null}.map {it.characterId}.toSet()
+                                                it.spotId==me.spotId && coup?.plotOf(it.characterId)==null}.associateBy {it.characterId}
                                             return@thenApply org.logh7.protocol.StrategyActionMessages.selections(query,
                                                 characters.registeredCharacters().filter {it.id.toInt() in here}.map {currentCharacterById(it.id.toInt()) ?: it}
-                                                    .sortedBy {it.id}.take(200).map {org.logh7.protocol.StrategyActionMessages.Selection(it.id.toInt(),it.surname,it.rank)})
+                                                    .sortedBy {it.id}.take(200).map {forgedCharacter(here[it.id.toInt()]) ?: it}
+                                                    .map {org.logh7.protocol.StrategyActionMessages.Selection(it.id.toInt(),it.surname,it.rank)})
                                         }
                                         if(query.command==org.logh7.engine.EspionageActions.INTRUDE || query.command==org.logh7.engine.EspionageActions.RETURN) {
                                             // U-17: bases within 10 grid cells, of another side (侵入) or this side (帰還).
@@ -2660,6 +2667,8 @@ class GameExchange(
                                                 .filter {(if(query.command==org.logh7.engine.Justice.JUDGMENT)justice.detentions[it.id.toInt()]?.country==own
                                                     else memberships[it.id.toInt()]==own || query.command in setOf(68,73,74)) &&
                                                     it.id.toInt()!=character.id.toInt() && it.id.toInt()>query.target}
+                                            // People the requester knows by what the room shows; the others are looked up by their real name.
+                                            var known=emptyMap<Int,org.logh7.engine.Navigator>()
                                             fun rankOf(id:Int,fallback:Int)=inventory.strategic.people[id]?.rank ?: fallback
                                             val rows=when(query.command) {
                                                 org.logh7.engine.Justice.PERMIT -> people.filter {org.logh7.engine.Justice.arrests(query.card,rankOf(it.id.toInt(),it.rank)) &&
@@ -2674,22 +2683,27 @@ class GameExchange(
                                                 org.logh7.engine.Justice.WATCH -> {
                                                     // The current watch target first (asking again reports its place), then the same spot.
                                                     val me=checkNotNull(navigation?.snapshot()?.navigators?.get(identity.account))
-                                                    val watched=justice.watches[character.id.toInt()]?.takeIf {it.country==own || it.country==null && own.value in 2..3}?.target
-                                                    val here=navigation?.snapshot()?.navigators.orEmpty().values.filter {me.spotId!=0 && it.baseId==me.baseId &&
-                                                        it.spotId==me.spotId && it.spotOwner==me.spotOwner}.map {it.characterId}.toSet()
-                                                    people.filter {it.id.toInt()==watched || it.id.toInt() in here}
+                                                    val watch=justice.watches[character.id.toInt()]?.takeIf {it.country==own || it.country==null && own.value in 2..3}
+                                                    // A watch begun on the forged identity keeps that name after the target leaves the room.
+                                                    known=snapshot?.navigators.orEmpty().values.filter {me.spotId!=0 && it.baseId==me.baseId &&
+                                                        it.spotId==me.spotId && it.spotOwner==me.spotOwner || it.characterId==watch?.target &&
+                                                        org.logh7.engine.EspionageActions.disguise(inventory,it)?.let {d->watch.since>=d.since}==true}
+                                                        .associateBy {it.characterId}
+                                                    people.filter {it.id.toInt()==watch?.target || it.id.toInt() in known}
                                                 }
                                                 org.logh7.engine.Justice.RAID -> {
                                                     val me=checkNotNull(navigation?.snapshot()?.navigators?.get(identity.account))
-                                                    val here=navigation?.snapshot()?.navigators.orEmpty().values.filter {me.spotId!=0 && it.baseId==me.baseId &&
-                                                        it.spotId==me.spotId && it.spotOwner==me.spotOwner && it.country!=own}.map {it.characterId}.toSet()
-                                                    people.filter {it.id.toInt() in here}
+                                                    known=snapshot?.navigators.orEmpty().values.filter {me.spotId!=0 && it.baseId==me.baseId &&
+                                                        it.spotId==me.spotId && it.spotOwner==me.spotOwner && it.country!=own}.associateBy {it.characterId}
+                                                    people.filter {it.id.toInt() in known}
                                                 }
                                                 else -> people.filter {p->justice.detentions[p.id.toInt()]?.let {!it.severe}==true &&
                                                     org.logh7.engine.Justice.judges(query.card,rankOf(p.id.toInt(),p.rank))}
                                             }.sortedBy {it.id}.take(200)
-                                            return@thenApply org.logh7.protocol.StrategyActionMessages.selections(query,rows.map {
-                                                org.logh7.protocol.StrategyActionMessages.Selection(it.id.toInt(),it.surname,minOf(20,rankOf(it.id.toInt(),it.rank)))})
+                                            return@thenApply org.logh7.protocol.StrategyActionMessages.selections(query,rows.map {row->
+                                                forgedCharacter(known[row.id.toInt()])?.let {org.logh7.protocol.StrategyActionMessages.Selection(
+                                                    it.id.toInt(),it.surname,it.rank)} ?:
+                                                org.logh7.protocol.StrategyActionMessages.Selection(row.id.toInt(),row.surname,minOf(20,rankOf(row.id.toInt(),row.rank)))})
                                         }
                                         if(query.command==org.logh7.engine.ProposalActions.OPEN) {
                                             val me=checkNotNull(navigation?.snapshot()?.navigators?.get(identity.account))

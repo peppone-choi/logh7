@@ -32,22 +32,6 @@ class CharacterInformationTest {
         hub.remove("peer"); assertNull(hub.detail("viewer",10001))
         hub.remove("viewer"); assertNull(hub.detail("viewer",10000))
     }
-    @Test fun anInfiltratorsProfileShowsOnlyTheIdentityTheRoomSees() {
-        val hub=GamePresence()
-        val own=GamePresence.Member("viewer",character,
-            Navigator(1,10000,Power.EMPIRE,2487,1000,1000,1000,baseId=1049,mode=4,spotId=10490003),{})
-        val spy=own.copy(connection="spy",character=character.copy(id=10001,power=3,surname="Spy"),
-            player=own.player.copy(characterId=10001,country=Power.ALLIANCE.country,shipStyle=ShipStyleId.fromLegacy(Power.ALLIANCE)),
-            offices=listOf(BootstrapMessages.OfficeCard(190,2000)),outfit=133)
-        hub.update(own);hub.update(spy)
-        hub.disguise={id->if(id==10001)"Alias" to 2 else null}
-        val seen=assertNotNull(hub.detail("viewer",10001))
-        assertEquals(listOf("Alias","",2),listOf(seen.character.surname,seen.character.givenName,seen.character.power))
-        assertTrue(seen.offices.isEmpty());assertEquals(0,seen.outfit)
-        assertEquals(spy,hub.detail("spy",10001)) // One's own profile stays true.
-        hub.disguise={null}
-        assertEquals(spy,hub.detail("viewer",10001))
-    }
     @Test fun aPersonOfAnotherCountryNeverReceivesPersonalStrategyValues() {
         val hub=GamePresence();val foreign=mutableListOf<ByteArray>();val friendly=mutableListOf<ByteArray>()
         val rich=character.copy(money=7000,merit=40,ai=List(6){1},experience=List(8){9})

@@ -138,6 +138,23 @@ class TacticalCommandDeliveryTest {
         hub.update(viewer.copy(connection="new"));received.clear()
         hub.tacticalCommand(result,s,galaxy){person};assertTrue(received.isEmpty())
     }
+    @Test fun aMeritUpdateShowsAnEnemysMeritWithoutCpReturnBaseOrMoney() {
+        val hub=GamePresence();val received=mutableListOf<List<ByteArray>>()
+        val s=snapshot(TacticalCommandState());val enemy=player.copy(characterId=10001,country=CountryId(3),pcp=777,mcp=666,returnBase=1000)
+        val ally=player.copy(characterId=10002,pcp=555,mcp=444,returnBase=1000)
+        fun someone(id:Int)=person.copy(id=id.toLong(),power=if(id==10001)3 else 2,money=9000,experience=List(8){7})
+        hub.update(GamePresence.Member("one",person,player,received::add));received.clear()
+        hub.tacticalCommand(TacticalCommandResult(1,order(),120,mapOf(10000 to "one"),merits=mapOf(10001 to 30L,10002 to 40L)),
+            s.copy(navigators=mapOf("pilot" to player,"enemy" to enemy,"ally" to ally)),galaxy,::someone)
+        val changed=received.flatten().filter {opcode(it)==0x0356}
+        val seen=someone(10001).copy(money=0,experience=List(8){0})
+        assertContentEquals(BootstrapMessages.changedCharacter(WorldCharacters.publicRecord(
+            WorldCharacters.view(someone(10001),s).copy(merit=30)),0,0),changed[0])
+        assertContentEquals(BootstrapMessages.character(seen,0,0),TacticalBootstrap(s.copy(navigators=mapOf("pilot" to player,"enemy" to enemy)),
+            galaxy,player,::someone).initialize().single {opcode(it)==0x0323 && ByteBuffer.wrap(it).getInt(6)==10001})
+        val own=WorldCharacters.view(someone(10002),s).copy(merit=40)
+        assertContentEquals(BootstrapMessages.changedCharacter(own,555,444,returnBase=1000),changed[1])
+    }
     @Test fun mobileFortressUsesTheStoredPositionAndItsOwnCompletionOpcode() {
         val point=TacticalPoint(15f,20f)
         val motion=TacticalMotion(2487,100,TacticalPose(point,0f),0f,0f,listOf(point))

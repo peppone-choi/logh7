@@ -44,8 +44,8 @@ class PresenceOccupationCountryTest {
         return Run(calls,packets[0].flatten(),packets[1].flatten())
     }
     private fun List<ByteArray>.has(packet:ByteArray)=any {it.contentEquals(packet)}
-    private fun expelledRecord(cards:List<BootstrapMessages.OfficeCard>)=BootstrapMessages.character(people[1],
-        loser.pcp,loser.mcp,0,0,0,cards)
+    /** The 42 audience reads the 43 officer without CP or a return base. */
+    private fun expelledRecord(cards:List<BootstrapMessages.OfficeCard>)=BootstrapMessages.character(people[1],0,0,0,0,0,cards)
     private fun loserChange(cards:List<BootstrapMessages.OfficeCard>)=BootstrapMessages.changedCharacter(people[1],
         loser.pcp,loser.mcp,0,0,0,cards)
 
@@ -70,8 +70,8 @@ class PresenceOccupationCountryTest {
     }
     @Test fun viewersReceiveOnlyCurrentExpelledCharactersAndTheirSavedValues() {
         val updated=run(CountryId(43)) {it.copy(pcp=600,mcp=400,returnBase=1050)}
-        assertTrue(updated.winner.has(BootstrapMessages.character(people[1],600,400,0,0,1050,listOf(card(43)))))
-        assertFalse(updated.winner.has(expelledRecord(listOf(card(43)))))
+        assertTrue(updated.winner.has(expelledRecord(listOf(card(43)))))
+        assertTrue(updated.loser.has(BootstrapMessages.changedCharacter(people[1],600,400,0,0,1050,listOf(card(43)))))
         val departed=run(CountryId(43)) {it.copy(grid=2488,cpPaused=false,posture=null)}
         assertTrue(departed.winner.none {java.nio.ByteBuffer.wrap(it).getShort(4).toInt()==0x0323})
     }
