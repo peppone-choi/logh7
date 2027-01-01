@@ -46,28 +46,35 @@ class GameSessionDirectory {
         }}
     }
     @Synchronized private fun snapshot()=entries.toSortedMap().values.toList()
+    /** A world that cannot be read now is left out; it must not break the shared lobby for the other worlds. */
+    private fun <T> Entry.isolated(read:Entry.()->T?):T? = try {read()} catch(failure:Exception) {
+        System.err.println("Lobby skipped session $id: ${failure.javaClass.simpleName}")
+        null
+    }
     internal fun deletionGenerations(): Map<Int,Long> =
         snapshot().filter { it.unavailableReason() == null }.associate { it.id to it.generation() }
     internal fun deleteCharacter(id: Int, account: String, generation: Long, character: Int):
         CompletableFuture<CharacterDeletionResult>? = snapshot()
         .firstOrNull { it.id == id && it.unavailableReason() == null }
         ?.deleteCharacter?.invoke(account, generation, character)
-    fun sessions():List<SessionEndingMessages.Session> = snapshot().filter {it.unavailableReason()==null}.map {entry ->
-        entry.information().also {require(it.id==entry.id && it.name==entry.name)}
+    fun sessions():List<SessionEndingMessages.Session> = snapshot().filter {it.unavailableReason()==null}.mapNotNull {entry ->
+        entry.isolated {information()}?.also {require(it.id==entry.id && it.name==entry.name)}
     }
     fun characters(account:String):List<LobbyMessages.ChargedSession> = snapshot().mapNotNull {entry ->
-        entry.character(account)?.also {val info=checkNotNull(it.information);require(info.id==entry.id && info.name==entry.name)}
+        entry.isolated {character(account)}?.also {val info=checkNotNull(it.information);require(info.id==entry.id && info.name==entry.name)}
     }
     /** The selected world's catalogue frames, or null when that world is unknown or not offered now. */
     fun countries(request:org.logh7.protocol.LobbyCountryMessages.Request):List<ByteArray>? {
         val entry=snapshot().firstOrNull {it.id==request.sessionId} ?: return null
         if(entry.unavailableReason()!=null)return null
-        return entry.countries?.invoke(request)
+        return entry.isolated {countries?.invoke(request)}
     }
     fun countryEmblem(request: CountryImageMessages.LobbyRequest): List<ByteArray>? =
-        snapshot().firstOrNull { it.id == request.sessionId && it.unavailableReason()==null }?.countryEmblem?.invoke(request)
+        snapshot().firstOrNull { it.id == request.sessionId && it.unavailableReason()==null }
+            ?.isolated { countryEmblem?.invoke(request) }
     fun portrait(request:CountryImageMessages.LobbyPortraitRequest,account:String):CandidatePortrait? =
-        snapshot().firstOrNull {it.id==request.sessionId && it.unavailableReason()==null}?.portrait?.invoke(account,request.query.outfit)
+        snapshot().firstOrNull {it.id==request.sessionId && it.unavailableReason()==null}
+            ?.isolated {portrait?.invoke(account,request.query.outfit)}
     fun select(id:Int,bindHost:String?):Selection {
         val entry=snapshot().firstOrNull {it.id==id} ?: return Refused(SelectionFailure.UNAVAILABLE)
         val address=if(bindHost==null || bindHost=="127.0.0.1")entry.address
@@ -77,5 +84,5 @@ class GameSessionDirectory {
     }
     /** Reading a finished world's results never issues a playable ticket or makes the world selectable. */
     fun endings(request:org.logh7.protocol.CountryEndingMessages.Request,account:String):List<ByteArray>? =
-        snapshot().firstOrNull {it.id==request.session}?.endings?.invoke(request,account)
+        snapshot().firstOrNull {it.id==request.session}?.isolated {endings?.invoke(request,account)}
 }

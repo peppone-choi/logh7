@@ -202,7 +202,7 @@ class Gateway(private val captureDirectory: Path? = null, private val accounts: 
         sessionRegistration=sessionDirectory?.register(GameSessionDirectory.Entry(sessionId,sessionName,sessionAddress,sessionPort,hosts.toSet(),
             generation={admission?.generation ?: 1L},unavailableReason={
                 when {
-                    !started || closed.get() || admission?.running==false -> LobbyMessages.SelectionFailure.UNAVAILABLE
+                    !started || closed.get() || admission?.running==false || admission?.accepting==false -> LobbyMessages.SelectionFailure.UNAVAILABLE
                     maintenance.closed() -> LobbyMessages.SelectionFailure.MAINTENANCE
                     else -> null
                 }

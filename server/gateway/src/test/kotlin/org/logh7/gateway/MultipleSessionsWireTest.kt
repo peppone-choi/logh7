@@ -269,6 +269,96 @@ class MultipleSessionsWireTest {
             }
         }
     }
+    @Test fun oneWorldsDeletionStorageFailureAndRestartLeaveTheOtherWorldPlaying() {
+        val accountFile = directory.resolve("accounts.properties")
+        java.nio.file.Files.writeString(accountFile, accounts.keys.joinToString("") { "$it=fixture\n" })
+        val shared = FileAccounts(accountFile)
+        val registry = GameSessionDirectory()
+        val account = "load-000"
+        var alphaDiskFull = false
+        fun until(client: SyntheticClient, opcode: Int): ByteArray {
+            repeat(200) {
+                val packet = client.receive()
+                if (ByteBuffer.wrap(packet).getShort(4).toInt() and 0xffff == opcode) return packet
+            }
+            error("Missing opcode ${opcode.toString(16)}")
+        }
+        fun clock(client: SyntheticClient) { client.send(SyntheticClient.opcode(0x0300)); until(client, 0x0301) }
+        fun enter(world: LoadFixture, index: Int) = world.join(world.account(index), create = false, initialize = false).client.also {
+            it.send(SyntheticClient.opcode(0x0f00)); until(it, 0x0f01)
+        }
+        fun refused(lobby: SyntheticClient, id: Int) {
+            lobby.send(ByteBuffer.allocate(4).putShort(0x2009).putShort(id.toShort()).array())
+            assertContentEquals(org.logh7.protocol.LobbyMessages.selectionFailed(
+                org.logh7.protocol.LobbyMessages.SelectionFailure.UNAVAILABLE), lobby.expect(0x200b))
+        }
+        fun charged(lobby: SyntheticClient): Int { lobby.send(SyntheticClient.opcode(0x2003)); return lobby.expect(0x2004)[6].toInt() }
+        fun offered(lobby: SyntheticClient): Int {
+            lobby.send(SyntheticClient.opcode(0x2005) + byteArrayOf(0)); return lobby.expect(0x2006)[7].toInt()
+        }
+        fun world(id: Int, full: () -> Boolean = { false }, block: (LoadFixture, FileWorldStateStore) -> Unit) {
+            val root = directory.resolve("isolated-$id")
+            val fresh = java.nio.file.Files.notExists(root)
+            FileWorldStateStore(root.resolve("world")).use { store ->
+                if (fresh) store.saveWorld((0..1).associate { "load-%03d".format(it) to Navigator(1, 10000 + it, Power.EMPIRE, 2487,
+                    1000, 1000, 1000, baseId = 1000, mode = 1, spotId = 10003414, spotOwner = 10000 + it) },
+                    PlanetStocks(1, 0, mapOf(1000 to PlanetStock(1000, 2, 0, 0, 0, 0), 1001 to PlanetStock(1001, 3, 0, 0, 0, 0)),
+                        deploymentInitialized = true))
+                fun write(save: () -> Unit) { if (full()) throw java.io.IOException("disk full"); save() }
+                LoadFixture(root, 2, LoadMetrics(), galaxy, ticking = false,
+                    navigationStore = object : NavigationStore by store.navigationStore {
+                        override fun save(players: Map<String, Navigator>) = write { store.navigationStore.save(players) }
+                    }, stockStore = object : PlanetStockStore by store.stockStore {
+                        override fun save(stocks: PlanetStocks) = write { store.stockStore.save(stocks) }
+                    }, worldStateCommitter = WorldStateCommitter { players, stocks -> write { store.saveWorld(players, stocks) } },
+                    sessionDirectory = registry, sessionId = id, sessionName = if (id == 1) "Alpha" else "Beta",
+                    accountSource = shared).use { block(it, store) }
+            }
+        }
+        world(2) { beta, betaStore ->
+            val both = enter(beta, 0)
+            val neighbour = enter(beta, 1)
+            world(1, { alphaDiskFull }) { alpha, alphaStore ->
+                enter(alpha, 0).close()
+                alpha.await("Alpha is empty") { alpha.engine.snapshot().session!!.online == 0 }
+                lobby(alpha).use { client ->
+                    assertEquals(2, charged(client))
+                    refused(client, 9)
+                    // The same character number exists in both worlds; the request names session 1.
+                    client.send(ByteBuffer.allocate(11).putShort(0x032e).putInt(10000).putInt(1).put(LOBBY_DELETE_MODE.toByte()).array())
+                    assertEquals(1, charged(client))
+                    assertNull(alphaStore.loadNavigation()[account])
+                    assertEquals(10000, betaStore.loadNavigation().getValue(account).characterId)
+                    clock(both)
+
+                    alphaDiskFull = true
+                    runBlocking { alpha.engine.submit(WorldCommand.AdvanceTo(3_600_000)) }
+                    alpha.await("Alpha storage failed") { alpha.engine.health() == EngineHealth.STORAGE_FAILED }
+                    assertEquals(1, offered(client), "a world that cannot save is not offered")
+                    refused(client, 1)
+                    selected(client, 2)
+                }
+                runBlocking { beta.engine.submit(WorldCommand.AdvanceTo(3_600_000)) }
+                beta.await("Beta saved a day") { betaStore.loadStocks()!!.producedDays > 0 }
+                assertEquals(EngineHealth.RUNNING, beta.engine.health())
+                assertEquals(0, alphaStore.loadStocks()!!.producedDays)
+                clock(both); clock(neighbour)
+            }
+            alphaDiskFull = false
+            world(1) { alpha, alphaStore ->
+                assertTrue(alpha.access.accepting)
+                assertNull(alphaStore.loadNavigation()[account])
+                lobby(beta, 1).use { client -> assertEquals(2, offered(client)); assertEquals(2, charged(client)) }
+                clock(both)
+                // A suspension belongs to the account, so it covers every world, but nobody else in them.
+                val other = enter(alpha, 1)
+                assertTrue(shared.suspendLogin(account, 60))
+                beta.await("the suspended account left Beta") { account !in beta.gateway.playerConnections().values }
+                clock(neighbour); clock(other)
+            }
+            clock(neighbour)
+        }
+    }
     @Test fun `shared lobby routes to independent characters worlds and CP and rejects wrong destination and old generation tickets`()=runBlocking {
         val registry=GameSessionDirectory()
         LoadFixture(directory.resolve("a"),2,LoadMetrics(),galaxy,ticking=false,sessionDirectory=registry,
