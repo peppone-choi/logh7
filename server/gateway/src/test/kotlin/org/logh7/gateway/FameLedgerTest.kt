@@ -95,6 +95,25 @@ class FameLedgerTest {
         assertEquals(18,reloaded.fame.fame().getValue("winner"))
     }
 
+    @Test fun aFullFameTotalStaysAtItsLimitAndReachesTheCharacterRecord() {
+        val file=Files.createTempDirectory("fame-limit").resolve("characters.properties")
+        Files.writeString(file.resolveSibling("${file.fileName}.fame"),"winner=${Int.MAX_VALUE-1}\n")
+        val stores=CharacterStores(file)
+        assertTrue(stores.get(1).carry("winner",character(10000,2,2)))
+        assertTrue(stores.get(1).carry("other",character(10001,2,2)))
+        assertEquals(Int.MAX_VALUE-1,stores.get(1).character("winner")!!.fame)
+        val end=SessionEnd(EndReason.CAPITAL_CAPTURED,setOf(Power.ALLIANCE),123)
+        val result=SessionResults.assess(end,SessionStatistics(population=10),mapOf(
+            Power.EMPIRE to SessionStatistics(population=6),Power.ALLIANCE to SessionStatistics(population=4)),
+            VictoryConditions(true,true))
+        val stocks=PlanetStocks(1,0,emptyMap(),strategic=StrategicState(people=mapOf(
+            10000 to StrategicPerson(evaluation=900),10001 to StrategicPerson(evaluation=900))))
+        val world=WorldSnapshot(0,0,SessionSimulation(SessionRules.load()).snapshot().copy(ended=end),planetStocks=stocks,result=result)
+        val added=stores.fame.settle(world,stores.get(1))
+        assertEquals(1,added["winner"]);assertTrue(added.getValue("other")>1)
+        assertEquals(Int.MAX_VALUE,stores.get(1).characterById(10000)!!.fame)
+    }
+
     @Test fun reopenedSettlementEncodesEvaluationAboveTheResultFieldLimit() {
         val file=Files.createTempDirectory("fame-evaluation-limit").resolve("characters.properties")
         val stores=CharacterStores(file)

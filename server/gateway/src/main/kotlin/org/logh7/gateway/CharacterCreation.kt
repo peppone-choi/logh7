@@ -32,7 +32,9 @@ class CharacterCreation(private val file: Path? = null, private val clock: Clock
     private val worldGeneratedIdFloor: () -> Long = { 10_000L },
     private val lotteryOpen: () -> Boolean = { true },
     private val replacementCountryAllowed: (String, CountryId?) -> Boolean = { _, _ -> true },
-    private val countryEliminated: (CountryId) -> Boolean = { false }) {
+    private val countryEliminated: (CountryId) -> Boolean = { false },
+    private val displayedFame: (String) -> Int = { accountFame[it] ?: 0 },
+    private val elapsedGameSeconds: () -> Long = { 0 }) {
     companion object {
         fun originalDefinitions()=OriginalCharacterMessages.localCandidates.map { candidate ->
             val data=KoreanDisplayNames.original(candidate.character)
@@ -137,7 +139,8 @@ class CharacterCreation(private val file: Path? = null, private val clock: Clock
             require(applicationSelections.keys.all { it in applications }) { "Selection without application" }
         }
     }
-    private fun displayed(data:CharacterMessages.Generate)=if(data.generated)data else KoreanDisplayNames.original(data)
+    private fun displayed(data:CharacterMessages.Generate,account:String)=
+        (if(data.generated)data else KoreanDisplayNames.original(data)).copy(fame=displayedFame(account))
     private fun originalPool(edits:Map<Long,OriginalCandidateEdit>):List<OriginalCharacterMessages.Candidate> {
         fun OriginalCharacterMessages.Candidate.edited(id:Long=character.id):OriginalCharacterMessages.Candidate {
             val edit=edits[id]?.profile ?: return this
@@ -153,7 +156,7 @@ class CharacterCreation(private val file: Path? = null, private val clock: Clock
     // Preserve the model already chosen if the administrator changes definitions during the wizard.
     private fun profile(data:CharacterMessages.Generate)=CharacterProfile(data,CountryId(data.power),
         ShipStyleId.fromLegacy(checkNotNull(Flagships.find(data.shipKind)).power))
-    @Synchronized fun character(account: String): CharacterMessages.Generate? { resolveLottery(); return registered[account]?.character?.let(::displayed) }
+    @Synchronized fun character(account: String): CharacterMessages.Generate? { resolveLottery(); return registered[account]?.character?.let { displayed(it, account) } }
     @Synchronized fun profiles():Map<String,CharacterProfile> { resolveLottery();return registered.toMap() }
     @Synchronized fun originalBerthClaims():List<OriginalBerthClaim> {
         resolveLottery()
@@ -235,14 +238,14 @@ class CharacterCreation(private val file: Path? = null, private val clock: Clock
         return added.keys
     }
     @Synchronized fun registeredCharacters():List<CharacterMessages.Generate> {
-        resolveLottery();return registered.values.map {it.character}.sortedBy { it.id }.map(::displayed)
+        resolveLottery();return registered.entries.sortedBy {it.value.character.id}.map {displayed(it.value.character,it.key)}
     }
     @Synchronized fun accountByCharacter(id:Int):String? {
         resolveLottery();return registered.entries.singleOrNull {it.value.character.id==id.toLong()}?.key
     }
     @Synchronized fun characterById(id: Int): CharacterMessages.Generate? {
         resolveLottery()
-        return registered.values.singleOrNull { it.character.id == id.toLong() }?.character?.let(::displayed)
+        return registered.entries.singleOrNull { it.value.character.id == id.toLong() }?.let { displayed(it.value.character, it.key) }
     }
     @Synchronized fun entries(account: String): List<Long> { resolveLottery(); return applications[account].orEmpty().toList() }
     @Synchronized fun applicationSelection(account:String):CountrySelection? {resolveLottery();return applicationSelections[account]}
@@ -400,7 +403,7 @@ class CharacterCreation(private val file: Path? = null, private val clock: Clock
         acceptable(message.surname.isNotBlank() && message.givenName.isNotBlank(), "성과 이름을 모두 입력해 주세요.") { "Blank name" }
         require(message.category in 0..4)
         val storedMessage = if (selection == null) message else message.copy(power = selection.nativePower)
-        if (message.category == 4 && registered[account]?.let { it.character == storedMessage &&
+        if (message.category == 4 && registered[account]?.let { it.character == storedMessage.copy(age = it.character.age) &&
                 (selection == null || it.country == selection.country && it.shipStyle == selection.shipStyle) } == true)
             return CharacterMessages.generateReply(message)
         require(account !in registered) { "Account already owns a character in this session" }
@@ -453,7 +456,9 @@ class CharacterCreation(private val file: Path? = null, private val clock: Clock
                 }
                 4 -> {
                     require(previous.category == 3 && message == previous.copy(category = 4)) { "Registration data changed" }
-                    val profile=if(selection==null)profile(message) else CharacterProfile(storedMessage,selection.country,selection.shipStyle)
+                    val entered=if(selection==null)profile(message) else CharacterProfile(storedMessage,selection.country,selection.shipStyle)
+                    val profile=entered.copy(character=entered.character.copy(
+                        age=CharacterCarryOver.ageAtStart(message.age,elapsedGameSeconds())))
                     save(registered + (account to profile))
                     registered[account] = profile
                     println("character registered id=${message.id} power=${message.power}")

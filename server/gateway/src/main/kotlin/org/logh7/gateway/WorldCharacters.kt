@@ -15,11 +15,13 @@ internal object WorldCharacters {
     /** Funds, AI switches and ability experience are personal; a person of another country sees the record without them. */
     fun publicRecord(character:CharacterMessages.Generate)=
         character.copy(money=0,ai=List(6){0},experience=List(8){0})
-    /** The 0323 record of [player] as [viewer] may read it: another actual country sees no CP or return base either. */
+    /** The 0323 record of [player] as [viewer] may read it: another actual country sees no CP or return base either.
+     * Fame belongs to the account, so only its own player reads it. */
     fun record(character:CharacterMessages.Generate,player:Navigator,viewer:Navigator,
         offices:List<BootstrapMessages.OfficeCard>):ByteArray {
         val friendly=viewer.characterId==player.characterId || viewer.country!=null && viewer.country==player.country
-        return BootstrapMessages.character(if(friendly)character else publicRecord(character),if(friendly)player.pcp else 0,
+        val visible=if(viewer.characterId==player.characterId)character else character.copy(fame=0)
+        return BootstrapMessages.character(if(friendly)visible else publicRecord(visible),if(friendly)player.pcp else 0,
             if(friendly)player.mcp else 0,player.spotId,player.spotOwner,if(friendly)player.returnBase else 0,offices,
             politicianCardForWire(character,player))
     }

@@ -15,6 +15,8 @@ object CharacterMessages {
         val ai:List<Int> = List(6){0},
         /** Per-ability experience 0..99, shown beside each ability in the native information sheet. */
         val experience:List<Int> = List(8){0},
+        /** Account fame, shown only to its own player in the native information sheet. */
+        val fame:Int=0,
     )
     fun generate(bytes: ByteArray): Generate {
         val input = ByteBuffer.wrap(bytes)

@@ -1924,7 +1924,7 @@ class GameExchange(
                             ChatMessages.invalidCommand(opcode,"[인물 조회] 소속이 다르거나 없는 인물은 상세 정보를 볼 수 없습니다.")
                         else {
                             val country=WorldCharacters.friendlyCountry(viewer,subject)
-                            BootstrapMessages.character(target,0,0,
+                            BootstrapMessages.character(if(target.id==actor.id)target else target.copy(fame=0),0,0,
                                 offices=country?.let {administration.offices(id,it.value,checkNotNull(generation))}.orEmpty())
                         }
                     }
@@ -3335,10 +3335,10 @@ class GameExchange(
                         SessionEndingReport.information(snapshot,current.profiles(),sessionId,sessionName,
                             admission?.generation ?: 1L))
                     else if(character!=null && snapshot?.result!=null && snapshot.session?.generation==admission?.generation)
-                        LobbyMessages.characters(character,SessionEndingReport.session(snapshot,characters.profiles()),
+                        LobbyMessages.characters(CharacterCarryOver.aged(character,snapshot),SessionEndingReport.session(snapshot,characters.profiles()),
                             if(fame==null)org.logh7.protocol.SessionEndingMessages.Evaluation(0,0,0,0,0)
                             else fame.evaluation(snapshot,characters,identity.account))
-                    else LobbyMessages.characters(if(admission?.running==false)null else character,
+                    else LobbyMessages.characters(if(admission?.running==false)null else character?.let {CharacterCarryOver.aged(it,snapshot)},
                         SessionEndingReport.information(snapshot,characters.profiles(),sessionId,sessionName,
                             admission?.generation ?: 1L))
                 }
