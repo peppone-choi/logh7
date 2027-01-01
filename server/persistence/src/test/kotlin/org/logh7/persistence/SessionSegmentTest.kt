@@ -154,7 +154,7 @@ class SessionSegmentTest {
         val payload = FileSessionStore.readFrames(checkpoint).single().also { it[3] = 99 }
         Files.write(checkpoint, FileSessionStore.frame(payload)); assertBlockedUnchanged("Unsupported session schema; no damage was found")
         Files.delete(checkpoint); Files.createDirectory(checkpoint)
-        assertContains(assertFails { open().close() }.message.orEmpty(), "no damage was found")
+        assertContains(assertFails { open().close() }.message.orEmpty(), "Cannot open session.checkpoint: ")
         Files.delete(checkpoint); Files.write(checkpoint, saved)
         open().use { assertEquals(expected(18), it.load()) }
     }

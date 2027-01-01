@@ -177,9 +177,12 @@ class FileSessionStore(private val directory: Path, private val rules: SessionRu
         }
     } catch (failure: DamagedFrameException) {
         throw IllegalStateException("Damaged ${path.fileName}: ${failure.message}; recovery steps: docs/server/session-persistence.md", failure)
+    } catch (failure: IOException) {
+        throw IllegalStateException("Cannot open ${path.fileName}: ${failure.message ?: failure.javaClass.simpleName}; the file could not be read, " +
+            "so keep the files in place and check the disk, locks and file access first", failure)
     } catch (failure: Exception) {
         throw IllegalStateException("Cannot open ${path.fileName}: ${failure.message ?: failure.javaClass.simpleName}; no damage was found, " +
-            "so keep the files in place and check the session settings, the release and file access first", failure)
+            "so keep the files in place and check the session settings and the release first", failure)
     }
     private fun staleNote(problem: String) =
         "WARNING: ${previousPath.fileName} $problem; a damaged checkpoint can only be restored from a backup until the next segment switch"

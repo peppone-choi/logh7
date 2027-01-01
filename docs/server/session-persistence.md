@@ -75,7 +75,7 @@ checkpoint는 기록 256개마다, 그리고 구간을 바꿀 때 쓴다. 임시
 |---|---|---|
 | `Damaged session.checkpoint` | 길이, 체크섬, 프레임 수가 깨졌다 | 아래 복구 |
 | `Damaged session.checkpoint.previous` | 지난 기준점만 깨졌다 | 그 파일을 다른 이름으로 옮기고 시작한다. 다음 전환 때 다시 만든다 |
-| `Cannot open session.checkpoint` | 규칙 불일치, 지원하지 않는 형식, 읽기 거부 등 | 파일을 옮기지 않는다. 세션 설정, 릴리스, 파일 잠금과 권한을 먼저 고친다 |
+| `Cannot open session.checkpoint` | 규칙 불일치, 지원하지 않는 형식, 읽기 거부 등 | 파일을 옮기지 않는다. 세션 설정과 릴리스를, 읽지 못했다는 문구면 디스크, 파일 잠금, 권한을 먼저 확인한다 |
 | `segment ... is missing` | 저널 구간이 빠졌다 | 이 절차를 쓰지 않는다. 빠진 파일을 되찾거나 백업에서 복원한다 |
 
 손상된 `session.checkpoint`를 서버가 스스로 건너뛰지 않는다. 운영자가 그 파일을 치우면 서버가 이전 기준점에서 복구한다.
@@ -90,8 +90,8 @@ checkpoint는 기록 256개마다, 그리고 구간을 바꿀 때 쓴다. 임시
 
 1. 세션 폴더 전체를 복사해 둔다.
 2. `session.checkpoint`를 `session.checkpoint.damaged`로 이름을 바꾼다. `session.checkpoint.previous`는 옮기거나 이름을 바꾸지 않는다.
-3. 서버를 시작한다. 지난 구간과 지금 구간을 이어 재생하고 두 checkpoint를 다시 만든다.
-4. 기동 로그의 `Session store: last record <마지막 순번>, base <기준점>, replayed segments <재생한 구간>`과 `recovered from session.checkpoint.previous`를 확인한다.
+3. 구간을 읽는 지금 릴리스로 서버를 시작한다. 복구 기동을 마치기 전에는 릴리스를 바꾸지 않는다. 지난 구간과 지금 구간을 이어 재생하고 두 checkpoint를 다시 만든다.
+4. 기동 로그의 `Session store: last record <마지막 순번>, base <기준점>, replayed segments <재생한 구간>`과 `recovered from session.checkpoint.previous`를 확인한다. 마지막 순번이 이전 기동 로그나 최근 백업의 순번보다 작으면 구간의 끝이 잘린 것이므로 백업과 비교한다.
 
 복구에서는 지난 구간 다음 구간의 파일이 없으면 `Cannot recover`로 기동을 거절한다. 지난 구간만 재생하면 그 뒤 기록이 사라지기 때문이다. `session.checkpoint.previous`를 손으로 `session.checkpoint`로 바꾸면 이 검사를 거치지 않는다.
 
