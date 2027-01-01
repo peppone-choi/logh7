@@ -39,7 +39,8 @@ class LiveStateBackup(characters: Path, world: Path, session: Path, private val 
         }.sortedBy { it.name }
         return linkedMapOf("characters" to (listOf(characters) + siblings).map { it to it.name },
             "world" to tree(world), "session" to tree(session)).also { groups ->
-            accounts?.let { groups["accounts"] = listOf(it to it.name) }
+            accounts?.let { groups["accounts"] = listOf(it, it.resolveSibling("${it.name}.sanctions"))
+                .filter { file -> file == it || Files.isRegularFile(file) }.map { file -> file to file.name } }
         }
     }
 

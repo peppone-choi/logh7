@@ -377,7 +377,7 @@ internal fun startGameRuntime(environment:RuntimeEnvironment,lobby:org.logh7.gat
                 override fun set(account: String, password: String) =
                     org.logh7.gateway.FileAccounts.validName(account) && org.logh7.gateway.FileAccounts.validPassword(password) && run { file.set(account, password); true }
                 override fun remove(account: String) = file.remove(account)
-            } })
+            } },accountSanctions = accountFile?.let(::accountSanctionAdmin))
         resources.addFirst(ops)
         val bindAddress = environment["LOGH7_BIND_ADDRESS"] ?: "127.0.0.1"
         gateway.start(gamePort = gamePort, updatePort = updatePort, bindAddress = bindAddress, sessionPort = sessionPort, sessionAddress = environment["LOGH7_SESSION_ADDRESS"] ?: bindAddress,
@@ -388,6 +388,22 @@ internal fun startGameRuntime(environment:RuntimeEnvironment,lobby:org.logh7.gat
         try { closeResources() } catch (closing: Throwable) { failure.addSuppressed(closing) }
         throw failure
     }
+}
+
+/** Operator sanctions over the shared account file: one suspension or chat ban holds in every session. */
+internal fun accountSanctionAdmin(file: org.logh7.gateway.FileAccounts) = object : org.logh7.ops.AccountSanctionAdmin {
+    private fun stored(kind: org.logh7.ops.AccountSanctionAdmin.Kind) = when (kind) {
+        org.logh7.ops.AccountSanctionAdmin.Kind.SUSPEND -> org.logh7.gateway.AccountSanctions.Kind.SUSPENSION
+        org.logh7.ops.AccountSanctionAdmin.Kind.MUTE -> org.logh7.gateway.AccountSanctions.Kind.MUTE
+    }
+    override fun active() = org.logh7.ops.AccountSanctionAdmin.Kind.entries.flatMap { kind ->
+        file.sanctions.active(stored(kind)).map { (account, end) -> org.logh7.ops.AccountSanctionAdmin.Active(account, kind, end / 1000) }
+    }
+    override fun start(account: String, kind: org.logh7.ops.AccountSanctionAdmin.Kind, minutes: Long) = when (kind) {
+        org.logh7.ops.AccountSanctionAdmin.Kind.SUSPEND -> file.suspendLogin(account, minutes)
+        org.logh7.ops.AccountSanctionAdmin.Kind.MUTE -> file.mute(account, minutes)
+    }
+    override fun lift(account: String, kind: org.logh7.ops.AccountSanctionAdmin.Kind) = file.lift(stored(kind), account)
 }
 
 /** Keep the operator gate beside release data, outside the game save directories restored from backup. */
