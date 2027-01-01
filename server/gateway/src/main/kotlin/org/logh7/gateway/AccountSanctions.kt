@@ -1,9 +1,13 @@
 package org.logh7.gateway
 
 import java.io.IOException
+import java.io.StringWriter
+import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
+import java.nio.file.StandardOpenOption
 import java.util.Properties
 
 /**
@@ -44,6 +48,8 @@ class AccountSanctions(private val path: Path, private val now: () -> Long = Sys
         val properties = Properties()
         try { Files.newBufferedReader(path).use(properties::load) }
         catch (failure: IllegalArgumentException) { throw IOException("invalid sanctions file: $path", failure) }
+        // The entry count tells an emptied or cut file from one without sanctions.
+        if ((properties.remove(COUNT) as String?)?.toIntOrNull() != properties.size) throw IOException("invalid sanctions file: $path")
         return properties.stringPropertyNames().associate { name ->
             val kind = Kind.entries.firstOrNull { it.key == name.substringBefore('.') }
             val account = name.substringAfter('.', "")
@@ -57,12 +63,21 @@ class AccountSanctions(private val path: Path, private val now: () -> Long = Sys
     private fun write(next: Map<Entry, Long>) {
         val time = now()
         val kept = next.filterValues { it > time }
-        val properties = Properties().apply { kept.forEach { (entry, end) -> setProperty("${entry.kind.key}.${entry.account}", end.toString()) } }
+        val properties = Properties().apply { kept.forEach { (entry, end) -> setProperty("${entry.kind.key}.${entry.account}", end.toString()) }
+            setProperty(COUNT, kept.size.toString()) }
+        val text = StringWriter().also { properties.store(it, "LOGH7 account sanctions (end in epoch milliseconds)") }.toString()
         val temp = path.resolveSibling(path.fileName.toString() + ".tmp")
-        Files.newBufferedWriter(temp).use { properties.store(it, "LOGH7 account sanctions (end in epoch milliseconds)") }
+        FileChannel.open(temp, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING, StandardOpenOption.WRITE).use { channel ->
+            val bytes = ByteBuffer.wrap(text.toByteArray())
+            while (bytes.hasRemaining()) channel.write(bytes)
+            channel.force(true)
+        }
         Files.move(temp, path, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
         current = kept
     }
 
-    companion object { const val MAX_MINUTES = 366L * 24 * 60 }
+    companion object {
+        const val MAX_MINUTES = 366L * 24 * 60
+        private const val COUNT = "@count"
+    }
 }

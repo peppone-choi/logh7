@@ -33,6 +33,7 @@ import json
 import shutil
 import struct
 import sys
+import time
 import zipfile
 from pathlib import Path
 
@@ -49,6 +50,7 @@ RECORD_FORMATS = (("character profile v2", "v2:", "org/logh7/gateway/CharacterPr
 SESSION_CODEC = "org/logh7/persistence/SessionCodec.class"
 ACCOUNT_PASSWORD = "org/logh7/gateway/AccountPassword.class"
 FILE_ACCOUNTS = "org/logh7/gateway/FileAccounts.class"
+ACCOUNT_SANCTIONS = "org/logh7/gateway/AccountSanctions.class"
 FAME_STORAGE = "org/logh7/gateway/FameLedger$Storage.class"
 
 
@@ -143,7 +145,7 @@ def unreadable_world_definition(classes: dict[str, bytes], definition: Path | No
 
 def release_classes(root: Path) -> dict[str, bytes]:
     classes: dict[str, bytes] = {}
-    readers = ({DEFINITIONS_READER, SESSION_CODEC, ACCOUNT_PASSWORD, FILE_ACCOUNTS, FAME_STORAGE,
+    readers = ({DEFINITIONS_READER, SESSION_CODEC, ACCOUNT_PASSWORD, FILE_ACCOUNTS, ACCOUNT_SANCTIONS, FAME_STORAGE,
                 "org/logh7/persistence/FileCommunicationStore.class"} | SCHEMA_READERS_CLASSES |
                {reader for _, reader in HEADER_READERS} | {reader for _, _, reader in RECORD_FORMATS})
     for jar in (root / "lib").glob("*.jar"):
@@ -265,6 +267,17 @@ def player_state_problems(classes: dict[str, bytes], accounts: Path | None, acco
             if (any(value.startswith("pbkdf2-sha256:") and ":recovery-v1:" in value for value in values.values()) and
                     not has_constant(classes.get(FILE_ACCOUNTS, b""), ":recovery-v1:")):
                 problems.append(f"account recovery codes in {path.name}")
+            # A release without this reader would let every suspended or muted account back in.
+            sanctions = path.with_name(path.name + ".sanctions")
+            if sanctions.is_file() and ACCOUNT_SANCTIONS not in classes:
+                try:
+                    ends = [int(end) for name, end in java_properties(sanctions.read_text(encoding="utf-8")).items()
+                            if not name.startswith("@")]
+                except (OSError, ValueError):
+                    problems.append(f"unreadable player state file: {sanctions}")
+                else:
+                    if any(end > time.time() * 1000 for end in ends):
+                        problems.append(f"running account sanctions in {sanctions.name}")
         else:
             format_name = "LOGH7-ACCOUNT-FAME-1"
             if values.get("@format") != format_name or not has_constant(classes.get(FAME_STORAGE, b""), format_name):
