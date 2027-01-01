@@ -99,6 +99,7 @@ export default function PasswordForm({ mode = "change" }: { mode?: Mode }) {
         case "invalid_recovery": setResult({ kind: "error", field: "recoveryCode", message: invalidRecovery }); break;
         case "invalid_password": setResult({ kind: "error", field: "newPassword", message: badPassword }); break;
         case "retry_later": setResult({ kind: "error", message: "시도 횟수가 너무 많습니다. 1분 뒤에 다시 시도해 주세요." }); break;
+        case "forbidden": setResult({ kind: "error", message: "이 주소에서는 처리할 수 없습니다. 운영자가 안내한 주소로 다시 접속해 주세요." }); break;
         default: setResult({ kind: "error", message: unavailableMessage });
       }
     } catch {

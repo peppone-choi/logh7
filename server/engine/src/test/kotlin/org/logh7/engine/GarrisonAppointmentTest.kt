@@ -171,6 +171,26 @@ class GarrisonAppointmentTest {
         assertEquals(detained, rejected.stocks)
     }
 
+    @Test fun aRebelCandidateCannotTakeARegularOfficeOrCostCp() {
+        val plot = Plot(request.target, CountryId(2), 1, revolt = 2, bases = setOf(1050))
+        val revolt = stocks.copy(social = stocks.social.copy(coup = CoupState(mapOf(plot.leader to plot))))
+        val rejected = act(s = revolt)
+        assertEquals(AppointmentRejection.TARGET, rejected.rejection)
+        assertFalse(rejected.changed)
+        assertEquals(player, rejected.player)
+        assertEquals(revolt, rejected.stocks)
+        val before = revolt.copy(social = revolt.social.copy(coup = CoupState(mapOf(plot.leader to plot.copy(revolt = 0, bases = emptySet())))))
+        assertNull(act(s = before).rejection, "a plot before its revolt is still in the regular camp")
+    }
+
+    @Test fun theSecondAppointmentToTheSameSeatKeepsItsCpAndTheFirstHolder() {
+        val first = act()
+        val second = act(request.copy(target = 10002), assertNotNull(first.player), assertNotNull(first.stocks))
+        assertEquals(AppointmentRejection.OCCUPIED, second.rejection)
+        assertEquals(840, assertNotNull(second.player).mcp)
+        assertEquals(10001, assertNotNull(second.stocks).bases.getValue(1049).garrisonCommanderId)
+    }
+
     @Test fun occupiedPostsAndCardCapacityDoNotChargeOrReplaceTheHolder() {
         assertEquals(AppointmentRejection.OCCUPIED,act(s=stocks.copy(bases=mapOf(1049 to stocks.bases.getValue(1049).copy(garrisonCommanderId=10002)))).rejection)
         val many=stocks.copy(bases=stocks.bases+(1..14).associateWith { PlanetStock(it,2,0,0,0,0,governorId=10001) })
