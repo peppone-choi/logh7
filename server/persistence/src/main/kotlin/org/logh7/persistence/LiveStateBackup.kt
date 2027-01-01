@@ -5,6 +5,8 @@ import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 import java.time.LocalDateTime
+import java.time.OffsetDateTime
+import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import kotlin.io.path.name
 
@@ -45,7 +47,7 @@ class LiveStateBackup(characters: Path, world: Path, session: Path, private val 
     }
 
     /** Copies the stores into a `.partial` directory; call only while the world actor is quiesced. */
-    fun copy(now: LocalDateTime = LocalDateTime.now()): Pending {
+    fun copy(now: OffsetDateTime = OffsetDateTime.now()): Pending {
         Files.createDirectories(root)
         val stamp = now.format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"))
         val target = root.resolve("state-$stamp")
@@ -58,9 +60,11 @@ class LiveStateBackup(characters: Path, world: Path, session: Path, private val 
             partial.toFile().deleteRecursively()
             throw failure
         }
-        val created = now.format(DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss")) + ".%09d".format(now.nano)
+        val created = now.format(DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.nnnnnnnnnxxx"))
         return Pending(partial, target, created)
     }
+
+    fun copy(now: LocalDateTime): Pending = copy(now.atZone(ZoneId.systemDefault()).toOffsetDateTime())
 
     private fun copyFiles(partial: Path) {
         for ((group, entries) in files()) for ((source, name) in entries) {

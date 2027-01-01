@@ -29,6 +29,8 @@ class LiveStateBackupTest {
         assertTrue("\"format\": \"LOGH7-STATE-BACKUP-1\"" in manifest && "\"live\": true" in manifest)
         assertTrue("\"name\": \"characters.properties.mail.session-1\"" in manifest && ".lock" !in manifest && "other.txt" !in manifest)
         assertTrue("\"name\": \"g1/journal\"" in manifest)
+        // The offset keeps the age right when the tools run in another time zone.
+        assertTrue(Regex("\"created\": \"2026-11-04T12:00:00\\.000000000[+-]\\d\\d:\\d\\d\"").containsMatchIn(manifest), manifest)
         assertEquals("journal", Files.readString(first.resolve("session/g1/journal")))
         assertFailsWith<IllegalArgumentException> { backup.copy(LocalDateTime.of(2026, 11, 4, 12, 0, 0)) }
         backup.finish(backup.copy(LocalDateTime.of(2026, 11, 4, 12, 30, 0)))
