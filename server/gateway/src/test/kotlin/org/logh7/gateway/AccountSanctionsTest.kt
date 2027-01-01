@@ -42,7 +42,8 @@ class AccountSanctionsTest {
         assertTrue(AccountSanctions(file) { time }.active(Kind.MUTE).isEmpty())
         for (minutes in listOf(0L, -1L, AccountSanctions.MAX_MINUTES + 1))
             assertFailsWith<IllegalArgumentException> { sanctions.start(Kind.MUTE, "pilot", minutes) }
-        for (broken in listOf("mute.pilot=soon\n", "ban.pilot=5\n", "mute=5\n", "mute.pilot=\\u00zz\n")) {
+        for (broken in listOf("", "mute.pilot=5\n", "@count=2\nmute.pilot=5\n", "@count=1\nmute.pilot=soon\n",
+            "@count=1\nban.pilot=5\n", "@count=1\nmute=5\n", "@count=1\nmute.pilot=\\u00zz\n")) {
             Files.writeString(file, broken)
             assertFailsWith<IOException>(broken) { AccountSanctions(file) }
         }
@@ -79,9 +80,16 @@ class AccountSanctionsTest {
                 assertFalse(heard(second), "nobody else receives a muted player's text")
             }
             val peer = MailMessages.Peer(10000)
-            first.send(body(MessengerMessages.text(MessengerMessages.Text(0, peer, "욕설"))))
-            val refusal = first.receive()
-            assertEquals(0x0f0f, ByteBuffer.wrap(refusal).getShort(6).toInt() and 65535, "refused request opcode")
+            fun refusal(request: ByteArray, opcode: Int) {
+                first.send(body(request))
+                val packet = first.receive()
+                assertEquals(0x0500, code(packet))
+                assertEquals(opcode, ByteBuffer.wrap(packet).getShort(6).toInt() and 65535, "refused request opcode")
+                // Only the mute's own text proves the mute: an unconnected messenger line is refused anyway.
+                assertTrue("채팅 금지 중" in packet.copyOfRange(10, packet.size).toString(Charsets.UTF_16BE))
+            }
+            refusal(MessengerMessages.text(MessengerMessages.Text(0, peer, "욕설")), 0x0f0f)
+            refusal(MailMessages.item(MailMessages.Item(0, -1, false, peer, MailMessages.Peer(10001), 0, "제목", "욕설"), 0x0f10), 0x0f10)
             grid(second, 10001, "들린다")
             assertContentEquals(through(second, 0x0f1c).last(), through(first, 0x0f1c).last(), "a muted player still hears others")
             assertTrue(accounts.lift(Kind.MUTE, "load-000"))
