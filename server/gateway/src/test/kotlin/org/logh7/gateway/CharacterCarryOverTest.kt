@@ -37,6 +37,17 @@ class CharacterCarryOverTest {
         assertEquals(CountryId(2),CharacterStores(file).get(1).profiles().getValue("veteran").country)
         assertTrue(stores.carryOver(world,catalog).isEmpty())
     }
+    @Test fun oneWriteCarriesEveryNewCharacterAndSkipsTakenAccountsAndIds() {
+        val file=Files.createTempDirectory("carry-all").resolve("characters.properties")
+        val store=CharacterCreation(file)
+        fun profile(id:Long)=CharacterProfile.legacy(character(id,30))
+        assertTrue(store.carry("holder",profile(10000)))
+        assertEquals(setOf("first","second"),store.carryAll(linkedMapOf("holder" to profile(10001),"clone" to profile(10000),
+            "first" to profile(10005),"twin" to profile(10005),"second" to profile(10003))))
+        val restored=CharacterCreation(file).profiles()
+        assertEquals(mapOf("holder" to 10000L,"first" to 10005L,"second" to 10003L),restored.mapValues {it.value.character.id})
+        assertTrue(store.carryAll(mapOf("first" to profile(10005))).isEmpty())
+    }
     @Test fun memoryCarryOverKeepsBothGenerationsWithoutRetainingOlderOnes() {
         val stores=CharacterStores(null)
         val veteran=character(10000,30)
