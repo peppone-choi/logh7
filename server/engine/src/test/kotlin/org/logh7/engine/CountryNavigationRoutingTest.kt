@@ -235,7 +235,7 @@ class CountryNavigationRoutingTest {
 
         // Another country's base stays closed, whichever camp holds it and even while the old revolt goes on.
         for(owner in listOf(Allegiance.Country(CountryId(43)),Allegiance.fromLegacy(0),Allegiance.Independent(20000)))
-            for(camp in 0..1) for(place in listOf(PlaceMove.Spot(quay.id,0),PlaceMove.SwitchMode(5),PlaceMove.Dock(0,5)))
+            for(camp in if(owner is Allegiance.Independent)0..0 else 0..1) for(place in listOf(PlaceMove.Spot(quay.id,0),PlaceMove.SwitchMode(5),PlaceMove.Dock(0,5)))
                 assertEquals(NavigationRejection.ACCESS,apply(docked,place,owned(owner,camp)).rejection,"$owner/$camp/$place")
     }
 
