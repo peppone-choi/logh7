@@ -795,9 +795,11 @@ class GameExchange(
         if (state == State.CLOSED || !gameStarted || obsolete() || sessionEndingAvailable()) null else {
             fun entering(message:ByteArray)=message.size>=11 &&
                 java.nio.ByteBuffer.wrap(message).getShort(4).toInt() and 65535==0x0f1f && message[6].toInt()==1
+            val presented=deduplicateSameGridExit(tacticalPresence(messages))
+            // Read after tacticalPresence, which can itself turn a batch into an entry for a battle that just began.
             val player=navigation?.snapshot()?.navigators?.get(ticket?.account)
             // A queued entry cannot reopen a battlefield its receiver has already left.
-            val current=deduplicateSameGridExit(tacticalPresence(messages)).filterNot {message->
+            val current=presented.filterNot {message->
                 player!=null && entering(message) &&
                     (!player.cpPaused || java.nio.ByteBuffer.wrap(message).getInt(7)!=player.grid)}
             val output=if(current.any(::entering)) {
