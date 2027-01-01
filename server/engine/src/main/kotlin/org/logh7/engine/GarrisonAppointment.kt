@@ -47,7 +47,8 @@ internal object GarrisonAppointment {
         val actorRank=ProposalActions.rank(stocks,r.characterId,country,r.actorRank,countries)
         if(!policy.authorized(stocks,role,seat,r.characterId,actorRank))return reject(AppointmentRejection.AUTHORITY)
         if(r.target<=0 || r.target==r.characterId || r.targetCountry!=player.country ||
-            BattleDeath.deceased(stocks,r.target) || stocks.social.justice.detained(r.target))
+            BattleDeath.deceased(stocks,r.target) || stocks.social.justice.detained(r.target) ||
+            CoupActions.camp(stocks,r.target,country)!=role.camp) // same camp as an approved appointment proposal
             return reject(AppointmentRejection.TARGET)
         if(!policy.eligible(stocks,role,r.characterId,actorRank,r.target,
             ProposalActions.rank(stocks,r.target,country,r.targetRank,countries)))
