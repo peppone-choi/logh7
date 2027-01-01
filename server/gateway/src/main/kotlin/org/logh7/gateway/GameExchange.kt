@@ -30,6 +30,9 @@ import org.logh7.engine.TacticalGroundOrder
 import org.logh7.engine.members
 import org.logh7.engine.country
 
+/** A fleet waits for a travelling, wounded or fighting companion, or for its open reorganization. */
+private const val FLEET_BUSY = "동행 인물·재편성 대기"
+
 /** evidence:guess — local test accounts and short-lived, single-use session tickets. */
 class SessionTickets(private val clock: Clock = Clock.systemUTC()) {
     enum class Purpose { LOBBY, GAME }
@@ -554,13 +557,13 @@ class GameExchange(
             NavigationRejection.SUPPLYING -> "보급 완료까지 대기"
             NavigationRejection.TRAVELLING -> "이동 완료까지 대기"
             NavigationRejection.WOUNDED -> "부상 회복까지 대기"
-            NavigationRejection.BUSY -> if (result.blockedByDetention) "구금 중 이동 불가" else "현재 사용 불가"
+            NavigationRejection.BUSY -> if (result.blockedByDetention) "구금 중 이동 불가" else FLEET_BUSY
             else -> "현재 사용 불가"
         }
         return ChatMessages.spot(ChatMessages.Spot(characterId, "[워프] $reason"), seconds)
     }
-    private fun dockRefusal(characterId: Int, rejection: NavigationRejection?, seconds: Long): ByteArray {
-        val reason = when (rejection) {
+    private fun dockRefusal(characterId: Int, result: NavigationResult, seconds: Long): ByteArray {
+        val reason = when (result.rejection) {
             NavigationRejection.BASE -> "거점과 현재 위치 확인"
             NavigationRejection.ACCESS -> "아군 거점 선택"
             NavigationRejection.CP -> "MCP/PCP 부족"
@@ -570,9 +573,36 @@ class GameExchange(
             NavigationRejection.SUPPLYING -> "보급 완료까지 대기"
             NavigationRejection.TRAVELLING -> "이동 완료까지 대기"
             NavigationRejection.WOUNDED -> "부상 회복까지 대기"
+            NavigationRejection.BUSY -> if (result.blockedByDetention) "구금 중 기항 불가" else FLEET_BUSY
             else -> "현재 기항 불가"
         }
         return ChatMessages.spot(ChatMessages.Spot(characterId, "[기항] $reason"), seconds)
+    }
+    /** The quay screen hides spot chat; the native system log shows this, as for facility moves. */
+    private fun departureRefusal(result: NavigationResult): ByteArray {
+        val reason = when (result.rejection) {
+            NavigationRejection.BASE -> "거점에 정박 중일 때만 가능"
+            NavigationRejection.ACCESS -> "아군 거점에서만 가능"
+            NavigationRejection.CARD -> "함장 카드 필요"
+            NavigationRejection.TACTICAL -> "전술 중 사용 불가"
+            NavigationRejection.EMBARKED -> "기함 부두로 이동하세요"
+            NavigationRejection.SUPPLYING -> "보급 완료까지 대기"
+            NavigationRejection.TRAVELLING -> "이동 완료까지 대기"
+            NavigationRejection.BUSY -> if (result.blockedByDetention) "구금 중 출항 불가" else FLEET_BUSY
+            else -> "현재 출항 불가"
+        }
+        return ChatMessages.invalidCommand(0x0b06, "[출항] $reason")
+    }
+    private fun searchRefusal(result: NavigationResult): ByteArray {
+        val reason = when (result.rejection) {
+            NavigationRejection.CP -> "MCP 240 또는 PCP 480 필요"
+            NavigationRejection.CARD -> "함장 카드 필요"
+            NavigationRejection.TACTICAL -> "전술 중 사용 불가"
+            NavigationRejection.WOUNDED -> "부상 회복까지 대기"
+            NavigationRejection.BUSY -> if (result.blockedByDetention) "구금 중 사용 불가" else FLEET_BUSY
+            else -> "현재 사용 불가"
+        }
+        return ChatMessages.invalidCommand(0x0b03, "[전략 색적] $reason")
     }
     private fun fuelRefusal(result: NavigationResult): ByteArray {
         val reason = when (result.rejection) {
@@ -584,18 +614,18 @@ class GameExchange(
             NavigationRejection.SUPPLYING -> "이미 보급 중입니다"
             NavigationRejection.TRAVELLING -> "이동 완료까지 대기"
             NavigationRejection.WOUNDED -> "부상 회복까지 대기"
-            NavigationRejection.BUSY -> if (result.blockedByDetention) "구금 중 보급 불가" else "현재 보급 불가"
+            NavigationRejection.BUSY -> if (result.blockedByDetention) "구금 중 보급 불가" else FLEET_BUSY
             else -> "현재 보급 불가"
         }
         return ChatMessages.invalidCommand(0x0b02, "[연료 보급] $reason")
     }
-    private fun spotMoveRefusal(rejection: NavigationRejection?): ByteArray {
-        val reason = when (rejection) {
+    private fun spotMoveRefusal(result: NavigationResult): ByteArray {
+        val reason = when (result.rejection) {
             NavigationRejection.BASE -> "먼저 거점에 기항하세요"
             NavigationRejection.ACCESS -> "입장 권한 없음"
             NavigationRejection.SPOT -> "다른 장소를 선택하세요"
             NavigationRejection.CP -> "PCP/MCP 부족"
-            NavigationRejection.BUSY -> "구금 중 이동 불가"
+            NavigationRejection.BUSY -> if (result.blockedByDetention) "구금 중 이동 불가" else FLEET_BUSY
             NavigationRejection.TACTICAL -> "전술 중 이동 불가"
             NavigationRejection.SUPPLYING -> "보급 완료까지 대기"
             NavigationRejection.TRAVELLING -> "이동 완료까지 대기"
@@ -1324,7 +1354,7 @@ class GameExchange(
                             val notice = if (result.rejection == org.logh7.engine.NavigationRejection.WOUNDED)
                                 listOf(org.logh7.protocol.ChatMessages.spot(org.logh7.protocol.ChatMessages.Spot(id,
                                     "[부상] 출항·승하선 불가"), seconds))
-                                else emptyList()
+                                else if (!accepted) listOf(departureRefusal(result)) else emptyList()
                             listOf(org.logh7.protocol.PlaceMessages.switched(command, seconds, player.pcp, player.mcp,
                                 player.mode, player.spotId, if (player.spotId == 0) id else player.spotOwner, accepted),
                                 characterMessage(character, player, true),
@@ -1374,8 +1404,8 @@ class GameExchange(
                                     if (player.spotId == 0) player.characterId else player.spotOwner)) else emptyList()) + completedWork(result, character) +
                                 when {
                                     accepted -> emptyList()
-                                    move != null -> listOf(spotMoveRefusal(result.rejection))
-                                    dock != null && dock.base != 0 -> listOf(dockRefusal(player.characterId, result.rejection, seconds))
+                                    move != null -> listOf(spotMoveRefusal(result))
+                                    dock != null && dock.base != 0 -> listOf(dockRefusal(player.characterId, result, seconds))
                                     else -> emptyList()
                                 }
                         }
@@ -2127,7 +2157,7 @@ class GameExchange(
                             val player = result.player ?: result.previous ?: return@thenApply emptyList()
                             publication = Publication(character, player, false)
                             val updates = listOf(characterMessage(character, player, true)) + completedWork(result, character)
-                            if (result.player == null) return@thenApply updates
+                            if (result.player == null) return@thenApply updates + searchRefusal(result)
                             val seconds = gameSeconds()
                             val reply = listOf(org.logh7.protocol.StrategicSearchMessages.reply(characterId, seconds, 0, player.pcp, player.mcp)) + updates
                             val snapshot = movement.snapshot()?.takeIf { it.session?.generation == player.generation }

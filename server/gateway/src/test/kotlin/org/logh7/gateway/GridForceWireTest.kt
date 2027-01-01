@@ -93,6 +93,7 @@ class GridForceWireTest {
             assertEquals(40, exhausted.mcp)
             // The next frame is the unchanged balance, not a successful search acknowledgement.
             client.request(search, 0x0356, "deniedStrategicSearch")
+            assertContentEquals(ChatMessages.invalidCommand(0x0b03, "[전략 색적] MCP 240 또는 PCP 480 필요"), client.expect(0x0500))
             fixture.clock(client)
             assertEquals(exhausted, fixture.engine.snapshot().navigators.values.single())
         }
