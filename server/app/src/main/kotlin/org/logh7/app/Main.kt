@@ -172,6 +172,7 @@ internal fun startGameRuntime(environment:RuntimeEnvironment,lobby:org.logh7.gat
             else -> error("LOGH7_SESSION_DIRECTORY_SYNC must be required or files-only")
         }
         val store = sessionDirectory?.let { FileSessionStore(it, rules, initialGeneration = generations.current(), directorySync = directorySync) }
+        store?.opening?.forEach(::println)
         if (store?.directorySync == org.logh7.persistence.DirectorySync.FILE_CONTENTS_ONLY)
             println("Session persistence: forced file contents; directory power-loss durability is OS-managed")
         val (navigationPath, stockPath) = try { Pair(

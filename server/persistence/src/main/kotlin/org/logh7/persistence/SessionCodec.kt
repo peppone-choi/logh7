@@ -7,6 +7,8 @@ import java.security.MessageDigest
 /** Explicit versioned binary format, bounded framing, no Java object deserialization. */
 internal object SessionCodec {
     const val MAX_FRAME = 8 * 1024 * 1024
+    /** A checkpoint holds two states, each as large as a journal record may carry. */
+    const val MAX_CHECKPOINT_FRAME = 2 * MAX_FRAME
     /** The highest readable schema; tools/ops/server_release.py reads this constant before a release switch. */
     private const val SCHEMA = 4
     /** Journal records and the first segment's checkpoint keep schema 3; only a checkpoint with [Checkpoint.baseSeq] needs 4. */
@@ -38,7 +40,7 @@ internal object SessionCodec {
         require(readUTF() == fingerprint) { "Session rules fingerprint mismatch" }
         return schema to readLong().also { require(it >= 0) }
     }
-    fun checkpoint(fingerprint: String, value: Checkpoint) = output {
+    fun checkpoint(fingerprint: String, value: Checkpoint) = output(MAX_CHECKPOINT_FRAME) {
         header(fingerprint, value.cutSeq, value.schema); if (value.schema >= 4) writeLong(value.baseSeq)
         world(value.base, value.schema); world(value.state, value.schema)
     }
@@ -58,9 +60,9 @@ internal object SessionCodec {
         Entry(seq, action, SessionTransition(state, admission, List(count()) { event(schema) }, rejected), schema)
     }
     fun worldBytes(value: DurableWorldState) = output { world(value, RECORD_SCHEMA) }
-    private fun output(write: DataOutputStream.() -> Unit): ByteArray = ByteArrayOutputStream().also {
+    private fun output(limit: Int = MAX_FRAME, write: DataOutputStream.() -> Unit): ByteArray = ByteArrayOutputStream().also {
         DataOutputStream(it).use(write)
-    }.toByteArray().also { require(it.size <= MAX_FRAME) }
+    }.toByteArray().also { require(it.size <= limit) { "Session data exceeds $limit bytes" } }
     private fun <T> input(bytes: ByteArray, read: DataInputStream.() -> T): T =
         DataInputStream(ByteArrayInputStream(bytes)).use { stream -> read(stream).also { require(stream.available() == 0) { "Trailing session data" } } }
     private fun DataInputStream.count() = readInt().also { require(it in 0..100_000) }

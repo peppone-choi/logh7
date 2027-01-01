@@ -28,6 +28,10 @@ class StorageSizesTest {
         assertEquals(mapOf("session_journal_bytes" to 0L, "session_journal_limit_bytes" to FileSessionStore.JOURNAL_LIMIT_BYTES),
             StorageSizes.metrics(directory, null, null, null))
     }
+    @Test fun aSessionFolderThatFailsWhileItIsListedIsLeftOut() {
+        for (failure in listOf(DirectoryIteratorException(IOException("gone")), NoSuchFileException("gone")))
+            assertEquals(emptyMap(), StorageSizes.metrics(directory, null, null, null) { throw failure })
+    }
     @Test fun aNavigationFileThatCouldNotBeReadAgainIsRefusedWithoutReplacingTheLastOne() {
         val path = directory.resolve("navigation")
         val player = Navigator(1, 10000, Power.EMPIRE, 2487, 1, 1, 1)

@@ -24,7 +24,12 @@ class SessionCrashTest {
     @Test fun killBeforeTheNewBaseIsNamedReplaysBothSegments() = crash(StorePoint.BASE_FORCED, switching = true)
     @Test fun killAfterTheNewBaseIsNamedStartsFromIt() = crash(StorePoint.BASE_RENAMED, switching = true)
     @Test fun killWhileOldSegmentsAreDeletedStartsFromTheNewBase() = crash(StorePoint.SEGMENT_PRUNED, switching = true)
-    private fun crash(point: StorePoint, switching: Boolean = false) {
+    @Test fun killAgainWhileTheNextStartPreparesTheSwitchReplaysBothSegments() =
+        crash(StorePoint.SEGMENT_CREATED, switching = true, again = StorePoint.PREVIOUS_RENAMED)
+    @Test fun killAgainAfterTheNextStartNamesTheNewBaseStartsFromIt() =
+        crash(StorePoint.SEGMENT_CREATED, switching = true, again = StorePoint.BASE_RENAMED)
+    /** [again] also kills the next start while it finishes the stopped switch. */
+    private fun crash(point: StorePoint, switching: Boolean = false, again: StorePoint? = null) {
         val before = localSessionStore(directory, rules, 7, segmentRecords = if (switching) 3 else FileSessionStore.SEGMENT_RECORDS).use { store ->
             listOf(SessionAction.Join("original", Power.EMPIRE, true, "dead-connection", 7),
                 SessionAction.Join("excluded", Power.ALLIANCE, false, "dead-2", 7),
@@ -34,35 +39,44 @@ class SessionCrashTest {
         }
         val action = SessionAction.Advance(1001)
         val committed = if (point == StorePoint.BEFORE_APPEND) before else transitionSession(rules, before, action).state
-        val writer = child("write", point.name, (if (switching) 1 else FileSessionStore.SEGMENT_RECORDS).toString())
-        val reader = Executors.newSingleThreadExecutor()
-        try {
-            val marker = reader.submit<String?> { writer.inputStream.bufferedReader().readLine() }.get(15, TimeUnit.SECONDS)
-            assertEquals("READY:${point.name}", marker)
-            assertTrue(writer.isAlive)
-            writer.destroyForcibly()
-            assertTrue(writer.waitFor(10, TimeUnit.SECONDS))
-            assertNotEquals(0, writer.exitValue())
-        } finally {
-            if (writer.isAlive) { writer.destroyForcibly(); writer.waitFor(10, TimeUnit.SECONDS) }
-            reader.shutdownNow()
-        }
+        kill("write", point, if (switching) 1 else FileSessionStore.SEGMENT_RECORDS)
+        if (again != null) kill("open", again, FileSessionStore.SEGMENT_RECORDS)
         val recovered = transitionSession(rules, committed, SessionAction.RecoverConnections).state
         val joined = transitionSession(rules, recovered, SessionAction.Join("original", Power.EMPIRE, true, "new-connection", 7))
         assertEquals(Admission.ACCEPTED, joined.admission)
         val next = transitionSession(rules, joined.state, SessionAction.Advance(1002))
         val restart = child("recover", hash(committed), hash(next.state))
         try {
-            assertTrue(restart.waitFor(15, TimeUnit.SECONDS))
+            assertTrue(restart.waitFor(START_SECONDS, TimeUnit.SECONDS))
             val output = restart.inputStream.bufferedReader().readText()
             assertEquals(0, restart.exitValue(), output)
             assertEquals("RECOVERED:${hash(committed)}:NEXT:${hash(next.state)}", output.trim())
-        } finally { if (restart.isAlive) { restart.destroyForcibly(); restart.waitFor(10, TimeUnit.SECONDS) } }
+        } finally { stop(restart) }
+    }
+    private fun kill(mode: String, point: StorePoint, segmentRecords: Long) {
+        val writer = child(mode, point.name, segmentRecords.toString())
+        val reader = Executors.newSingleThreadExecutor()
+        try {
+            val marker = reader.submit<String?> { writer.inputStream.bufferedReader().readLine() }.get(START_SECONDS, TimeUnit.SECONDS)
+            assertEquals("READY:${point.name}", marker)
+            assertTrue(writer.isAlive)
+            writer.destroyForcibly()
+            assertTrue(writer.waitFor(STOP_SECONDS, TimeUnit.SECONDS))
+            assertNotEquals(0, writer.exitValue())
+        } finally {
+            stop(writer)
+            reader.shutdownNow()
+        }
+    }
+    private fun stop(process: Process) {
+        if (process.isAlive) { process.destroyForcibly(); process.waitFor(STOP_SECONDS, TimeUnit.SECONDS) }
     }
     private fun child(vararg args: String): Process = ProcessBuilder(listOf(
         Path.of(System.getProperty("java.home"), "bin", "java").toString(), "-Xmx96m", "-cp",
         checkNotNull(System.getProperty("logh7.test.runtimeClasspath")), SessionCrashProcess::class.java.name,
         directory.toString()) + args).redirectErrorStream(true).start()
+    /** Only a hung child reaches these; a busy CI machine needs far longer than a desktop to start a JVM. */
+    private companion object { const val START_SECONDS = 90L; const val STOP_SECONDS = 30L }
 }
 
 private fun hash(state: DurableWorldState) = SessionCodec.digest(SessionCodec.worldBytes(state)).joinToString("") { "%02x".format(it) }
@@ -71,8 +85,8 @@ private fun hash(state: DurableWorldState) = SessionCodec.digest(SessionCodec.wo
 object SessionCrashProcess {
     @JvmStatic fun main(args: Array<String>) {
         val directory = Path.of(args[0]); val rules = SessionRules.load()
-        if (args[1] == "write") {
-            val point = StorePoint.valueOf(args[2]); var armed = false
+        if (args[1] == "write" || args[1] == "open") {
+            val point = StorePoint.valueOf(args[2]); var armed = args[1] == "open"
             localSessionStore(directory, rules, segmentRecords = args[3].toLong(), failPoint = {
                 if (armed && it == point) {
                     println("READY:${point.name}"); System.out.flush()

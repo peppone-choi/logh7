@@ -12,11 +12,13 @@ enum class StorePoint { BEFORE_APPEND, AFTER_APPEND, AFTER_FORCE, CHECKPOINT_FOR
 enum class DirectorySync {
     REQUIRED, FILE_CONTENTS_ONLY
 }
+/** Bytes on disk are broken. Only this failure leads to the recovery steps; settings, release and access errors do not. */
+internal class DamagedFrameException(message: String) : IllegalArgumentException(message)
 
 /**
  * Local single-writer journal. A bad/partial tail blocks boot; it is never silently truncated.
  * The journal is split into segments named after their first record. `session.checkpoint` names the base state
- * where replay starts; `session.checkpoint.previous` and its segment stay for a guided recovery
+ * where replay starts; `session.checkpoint.previous` and its segment stay for a recovery the operator asks for
  * (docs/server/session-persistence.md) and every older segment is deleted.
  */
 class FileSessionStore(private val directory: Path, private val rules: SessionRules,
@@ -37,6 +39,8 @@ class FileSessionStore(private val directory: Path, private val rules: SessionRu
     private var sequence = 0L
     private var failed = false
     private var closed = false
+    /** What this start replayed, then anything the operator should look at; the server prints it. */
+    val opening: List<String>
 
     init {
         require(checkpointEvery > 0 && segmentRecords > 0 && segmentBytes > 0)
@@ -47,20 +51,30 @@ class FileSessionStore(private val directory: Path, private val rules: SessionRu
         lock = try { checkNotNull(lockChannel.tryLock()) { "Session store already has a writer" } }
             catch (failure: Exception) { lockChannel.close(); throw failure }
         var opened: FileChannel? = null
+        val notes = mutableListOf<String>()
+        var replayedFrom = emptyList<Long>()
         try {
-            if (!Files.exists(checkpointPath)) {
-                require(segments(directory).isEmpty() && !Files.exists(previousPath)) {
-                    "Journal exists without a checkpoint; preserve files for investigation" }
+            // Moving a damaged checkpoint aside asks for recovery from the previous base.
+            val recovering = !Files.exists(checkpointPath) && Files.exists(previousPath)
+            if (!Files.exists(checkpointPath) && !recovering) {
+                require(segments(directory).isEmpty()) { "Journal exists without a checkpoint; preserve files for investigation" }
                 base = DurableWorldState(SessionSimulation(rules, initialGeneration).exportState())
                 state = base
                 writeCheckpoint()
             } else {
-                val checkpoint = readCheckpoint(checkpointPath)
+                val checkpoint = readCheckpoint(if (recovering) previousPath else checkpointPath)
                 base = checkpoint.base; baseSeq = checkpoint.baseSeq
-                if (Files.exists(previousPath)) {
+                if (recovering) {
+                    // The cut ends the previous segment, so that segment alone would pass every check below.
+                    require(Math.addExact(checkpoint.cutSeq, 1) in segments(directory)) {
+                        "Cannot recover from ${previousPath.fileName}: the journal segment after record ${checkpoint.cutSeq} is missing; restore a backup" }
+                    notes += "Session checkpoint was absent; recovered from ${previousPath.fileName}"
+                } else if (Files.exists(previousPath)) {
                     val earlier = readCheckpoint(previousPath)
-                    require(earlier.cutSeq != baseSeq || sameState(earlier.state, base)) { "Checkpoint base does not match the previous segment" }
-                }
+                    if (earlier.cutSeq == baseSeq) require(sameState(earlier.state, base)) { "Checkpoint base does not match the previous segment" }
+                    // The same base means that a switch wrote this file and stopped before its checkpoint rename.
+                    else if (earlier.baseSeq != baseSeq) notes += staleNote("is stale (records ${earlier.baseSeq}-${earlier.cutSeq})")
+                } else if (baseSeq > 0) notes += staleNote("is absent")
                 state = base; sequence = baseSeq
                 var cutVerified = checkpoint.cutSeq == baseSeq && sameState(state, checkpoint.state)
                 var previous: ByteArray? = null
@@ -68,6 +82,7 @@ class FileSessionStore(private val directory: Path, private val rules: SessionRu
                 val replayed = segments(directory).filterKeys { it > baseSeq }
                 require(if (replayed.isEmpty()) baseSeq == 0L else replayed.keys.first() == baseSeq + 1) {
                     "Journal segment after the checkpoint base is missing" }
+                replayedFrom = replayed.keys.toList()
                 var last = base
                 for ((start, path) in replayed) {
                     require(start == Math.addExact(sequence, 1)) { "Journal segments overlap or a segment is missing" }
@@ -90,6 +105,8 @@ class FileSessionStore(private val directory: Path, private val rules: SessionRu
                 // a release that only knows the first segment must already be refused by the checkpoint schema.
                 if (replayed.size > 1) changeBase(replayed.keys.last() - 1, last)
             }
+            notes.add(0, "Session store: last record $sequence, base $baseSeq, replayed segments ${replayedFrom.ifEmpty { listOf(1L) }.joinToString()}")
+            opening = notes
             opened = FileChannel.open(segmentPath(baseSeq + 1), CREATE, WRITE, APPEND)
             opened.force(true); forceDirectory(directory)
             journal = opened
@@ -151,20 +168,25 @@ class FileSessionStore(private val directory: Path, private val rules: SessionRu
     private fun writeCheckpoint() = write(checkpointPath, SessionCodec.checkpointAt(sequence, base, state, baseSeq),
         StorePoint.CHECKPOINT_FORCED, StorePoint.CHECKPOINT_RENAMED)
     private fun readCheckpoint(path: Path): SessionCodec.Checkpoint = try {
-        val frames = readFrames(path)
-        require(frames.size == 1) { "Checkpoint must contain exactly one frame" }
+        val frames = readFrames(path, SessionCodec.MAX_CHECKPOINT_FRAME)
+        intact(frames.size == 1) { "Checkpoint must contain exactly one frame" }
         SessionCodec.readCheckpoint(fingerprint, frames.single()).also { checkpoint ->
             val base = checkpoint.base
             require(checkpoint.baseSeq > 0 || base == DurableWorldState(SessionSimulation(rules, base.session.generation).exportState())) { "Invalid genesis state" }
             require(SessionCodec.checkpoint(fingerprint, checkpoint).contentEquals(frames.single())) { "Noncanonical checkpoint" }
         }
+    } catch (failure: DamagedFrameException) {
+        throw IllegalStateException("Damaged ${path.fileName}: ${failure.message}; recovery steps: docs/server/session-persistence.md", failure)
     } catch (failure: Exception) {
-        throw IllegalStateException("Cannot use ${path.fileName}: ${failure.message}; see docs/server/session-persistence.md", failure)
+        throw IllegalStateException("Cannot open ${path.fileName}: ${failure.message ?: failure.javaClass.simpleName}; no damage was found, " +
+            "so keep the files in place and check the session settings, the release and file access first", failure)
     }
+    private fun staleNote(problem: String) =
+        "WARNING: ${previousPath.fileName} $problem; a damaged checkpoint can only be restored from a backup until the next segment switch"
     private fun segmentPath(start: Long): Path =
         directory.resolve(if (start == 1L) JOURNAL else "$JOURNAL.%020d".format(java.util.Locale.ROOT, start))
     private fun write(target: Path, checkpoint: SessionCodec.Checkpoint, forced: StorePoint, renamed: StorePoint) {
-        val bytes = frame(SessionCodec.checkpoint(fingerprint, checkpoint))
+        val bytes = frame(SessionCodec.checkpoint(fingerprint, checkpoint), SessionCodec.MAX_CHECKPOINT_FRAME)
         val temporary = Files.createTempFile(directory, "checkpoint-", ".tmp")
         try {
             FileChannel.open(temporary, WRITE).use { channel ->
@@ -205,21 +227,23 @@ class FileSessionStore(private val directory: Path, private val rules: SessionRu
         fun journalBytes(directory: Path): Long = Files.newDirectoryStream(directory, "$JOURNAL*").use { files ->
             files.sumOf { try { Files.size(it) } catch (_: NoSuchFileException) { 0L } }
         }
-        internal fun frame(payload: ByteArray): ByteArray = ByteArrayOutputStream().also { raw ->
-            require(payload.size in 1..SessionCodec.MAX_FRAME)
+        internal fun frame(payload: ByteArray, limit: Int = SessionCodec.MAX_FRAME): ByteArray = ByteArrayOutputStream().also { raw ->
+            require(payload.size in 1..limit)
             DataOutputStream(raw).use { it.writeInt(payload.size); it.write(payload); it.write(SessionCodec.digest(payload)) }
         }.toByteArray()
-        internal fun readFrames(path: Path): List<ByteArray> = mutableListOf<ByteArray>().also { result -> visitFrames(path) { result += it } }
-        private fun visitFrames(path: Path, visit: (ByteArray) -> Unit) = Files.newInputStream(path).use { raw ->
+        internal fun readFrames(path: Path, limit: Int = SessionCodec.MAX_FRAME): List<ByteArray> =
+            mutableListOf<ByteArray>().also { result -> visitFrames(path, limit) { result += it } }
+        private inline fun intact(value: Boolean, message: () -> String) { if (!value) throw DamagedFrameException(message()) }
+        private fun visitFrames(path: Path, limit: Int = SessionCodec.MAX_FRAME, visit: (ByteArray) -> Unit) = Files.newInputStream(path).use { raw ->
             val input = DataInputStream(BufferedInputStream(raw))
             while (true) {
                 val first = input.read(); if (first == -1) break
-                val rest = input.readNBytes(3); require(rest.size == 3) { "Partial frame length" }
+                val rest = input.readNBytes(3); intact(rest.size == 3) { "Partial frame length" }
                 val size = ByteBuffer.wrap(byteArrayOf(first.toByte()) + rest).int
-                require(size in 1..SessionCodec.MAX_FRAME) { "Invalid frame length" }
-                val payload = input.readNBytes(size); require(payload.size == size) { "Partial journal/checkpoint payload" }
+                intact(size in 1..limit) { "Invalid frame length" }
+                val payload = input.readNBytes(size); intact(payload.size == size) { "Partial journal/checkpoint payload" }
                 val checksum = input.readNBytes(32)
-                require(checksum.size == 32 && checksum.contentEquals(SessionCodec.digest(payload))) { "Journal/checkpoint checksum mismatch" }
+                intact(checksum.size == 32 && checksum.contentEquals(SessionCodec.digest(payload))) { "Journal/checkpoint checksum mismatch" }
                 visit(payload)
             }
         }

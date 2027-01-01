@@ -34,6 +34,8 @@ append/force/checkpoint 오류 시 엔진 상태와 성공 ACK, 이벤트를 게
 | `session.journal.<20자리 순번>` | 그 순번의 기록부터 시작하는 다음 구간 |
 | `session.checkpoint.previous` | 지난 구간의 기준점. 지난 구간의 마지막 상태를 함께 담는다 |
 
+프레임 하나의 상한은 저널 기록 8 MiB, checkpoint 16 MiB다. checkpoint에는 상태가 두 벌 들어가므로 한 벌의 한도는 저널 기록과 같다.
+
 구간은 기록 16,384개(접속이 없을 때 약 68분)나 32 MiB 중 먼저 닿는 쪽에서 바뀐다. 지금 구간과 바로 앞 구간만 남기고 그 이전은 지운다. 저널은 64 MiB에 마지막 기록 하나씩을 더한 크기를 넘지 않는다. 지우지 못한 파일(Windows에서 백업이나 검사 프로그램이 잡고 있을 때)은 다음 전환 때 다시 지운다. 저널 크기는 [지표와 경보](../ops/alerts.md)로 본다.
 
 기록은 매 정산마다 남긴다. 접속이 없어도 정산마다 경과 시간이 바뀌므로 건너뛰면 강제 종료 뒤 시계가 그만큼 되돌아간다. 크기는 구간 정리로 제한한다.
@@ -56,23 +58,50 @@ checkpoint는 기록 256개마다, 그리고 구간을 바꿀 때 쓴다. 임시
 
 기준점 다음 순번의 구간부터 엄격하게 읽는다. 인접한 동일 순번·동일 바이트의 중복은 한 번만 적용한다. 다른 중복, 순서 역전, 누락, 빠진 구간, 부분 tail, checksum/schema/rules 불일치, 재계산한 상태·입장 판정·이벤트 불일치는 부팅을 중단한다. 손상된 tail을 자동으로 자르지 않는다. checksum은 우발적 손상 검사이며 인증 서명이 아니다.
 
-`session.checkpoint.previous`도 매번 읽는다. 손상됐거나 지난 구간의 마지막 상태가 지금 기준점과 다르면 중단한다. 지난 구간의 저널 본문은 평소 기동에서 읽지 않으며, 아래 복구와 `server_release.py --session` 검사에서 읽는다.
+`session.checkpoint.previous`도 매번 읽는다.
+
+- 지난 구간의 마지막 순번이 지금 기준점이고 상태도 같으면 정상이다. 순번은 같은데 상태가 다르면 지금 기준점을 믿을 수 없으므로 중단한다.
+- 기준점이 `session.checkpoint`와 같으면 전환 도중에 멈춘 정상 상태다.
+- 그 밖에는 낡은 파일이다. 지금 상태는 `session.checkpoint`와 지금 구간으로 확인되므로 경고를 남기고 시작하며, 다음 전환 때 새로 쓴다. 파일이 없을 때도 같다. 그동안 checkpoint가 손상되면 백업에서 복원한다.
+- 손상됐으면 중단한다.
+
+지난 구간의 저널 본문은 평소 기동에서 읽지 않으며, 아래 복구와 `server_release.py --session` 검사에서 읽는다.
 
 ### checkpoint가 손상됐을 때
 
-자동으로 이전 기준점을 쓰지 않는다. 서버는 `Cannot use session.checkpoint`로 기동을 멈추고 파일을 그대로 둔다. 운영자가 다음과 같이 복구한다.
+기동 실패 문구로 할 일을 나눈다.
 
-1. 서버를 멈춘 채 세션 폴더 전체를 복사해 둔다.
-2. `session.checkpoint`를 `session.checkpoint.damaged`로 이름을 바꾼다.
-3. `session.checkpoint.previous`를 `session.checkpoint`로 이름을 바꾼다.
-4. 서버를 시작한다. 지난 구간과 지금 구간을 이어 재생하므로 확정된 기록을 잃지 않는다. 기동하면서 두 checkpoint를 다시 만든다.
+| 문구 | 뜻 | 할 일 |
+|---|---|---|
+| `Damaged session.checkpoint` | 길이, 체크섬, 프레임 수가 깨졌다 | 아래 복구 |
+| `Damaged session.checkpoint.previous` | 지난 기준점만 깨졌다 | 그 파일을 다른 이름으로 옮기고 시작한다. 다음 전환 때 다시 만든다 |
+| `Cannot open session.checkpoint` | 규칙 불일치, 지원하지 않는 형식, 읽기 거부 등 | 파일을 옮기지 않는다. 세션 설정, 릴리스, 파일 잠금과 권한을 먼저 고친다 |
+| `segment ... is missing` | 저널 구간이 빠졌다 | 이 절차를 쓰지 않는다. 빠진 파일을 되찾거나 백업에서 복원한다 |
 
-`session.checkpoint.previous`만 손상됐으면 그 파일을 다른 이름으로 옮기고 시작한다. 다음 전환 때 다시 만든다. 둘 다 손상됐거나 구간 파일이 손상됐으면 [백업](../ops/backup.md)에서 복원한다. 첫 구간(`session.checkpoint.previous`가 아직 없음)의 checkpoint 손상도 백업에서 복원한다.
+손상된 `session.checkpoint`를 서버가 스스로 건너뛰지 않는다. 운영자가 그 파일을 치우면 서버가 이전 기준점에서 복구한다.
+
+시작 전에 확인한다.
+
+- 서버가 멈췄고 문구가 `Damaged session.checkpoint`다.
+- `session.checkpoint.previous`가 있다.
+- `session.journal.<20자리 순번>` 가운데 가장 뒤의 구간이 그대로 있다. 마지막 백업의 목록과 비교한다.
+
+복구 순서는 다음과 같다.
+
+1. 세션 폴더 전체를 복사해 둔다.
+2. `session.checkpoint`를 `session.checkpoint.damaged`로 이름을 바꾼다. `session.checkpoint.previous`는 옮기거나 이름을 바꾸지 않는다.
+3. 서버를 시작한다. 지난 구간과 지금 구간을 이어 재생하고 두 checkpoint를 다시 만든다.
+4. 기동 로그의 `Session store: last record <마지막 순번>, base <기준점>, replayed segments <재생한 구간>`과 `recovered from session.checkpoint.previous`를 확인한다.
+
+복구에서는 지난 구간 다음 구간의 파일이 없으면 `Cannot recover`로 기동을 거절한다. 지난 구간만 재생하면 그 뒤 기록이 사라지기 때문이다. `session.checkpoint.previous`를 손으로 `session.checkpoint`로 바꾸면 이 검사를 거치지 않는다.
+
+전환이 `session.checkpoint.previous`를 쓴 직후 멈춘 저장은 `session.checkpoint`가 온전하므로 그대로 열린다. 그 순간에 checkpoint까지 손상되면 구간이 빠진 저장과 구별할 수 없어 복구를 거절한다. 이때와 두 checkpoint 또는 구간 파일이 손상됐을 때, 첫 구간(`session.checkpoint.previous`가 아직 없음)의 checkpoint가 손상됐을 때는 [백업](../ops/backup.md)에서 복원한다.
 
 ### 옛 저장과 되돌리기
 
 - 기준점이 없는 옛 저장(형식 1~3)은 그대로 연다. 첫 기동은 저널 전체를 재생하므로 기록 수만큼 걸린다. 이미 한도를 넘었으면 다음 기록에서 첫 전환을 하고, 옛 `session.journal`은 그다음 전환 때 지운다. 그때까지 디스크 여유가 필요하다.
 - 첫 전환 전에는 저장 형식이 그대로여서 이전 서버로 되돌릴 수 있다. 첫 전환 뒤에는 이전 서버가 `Unsupported session schema`로 열지 않고, `server_release.py`의 `activate`·`rollback`도 `--session` 검사에서 거부한다. 되돌리려면 전환 전 백업을 복원한다.
+- 재고·항행 파일이 대상 릴리스의 상한을 넘으면 `--world`·`--characters` 검사가 전환을 거부한다. 상한 상수가 없는 이전 릴리스는 4,000,000바이트로 본다.
 
 복구 과정에서는 참가자와 제외 기록을 유지하고 online=false, connection=null 변경을 별도 `RecoverConnections` 기록으로 강제 저장한다. 원래 전투 이벤트 순서를 위해 map 삽입 순서도 보존한다. 복구된 elapsed를 ticker의 새 원점에 더하고 restartAt도 복원한다. 서버 정지 시간은 게임 시간을 자동 진행시키지 않는다. 정상 종료는 actor queue를 비운 다음 파일 lock을 닫는다.
 

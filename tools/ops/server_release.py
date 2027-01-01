@@ -61,6 +61,8 @@ FAME_STORAGE = "org/logh7/gateway/FameLedger$Storage.class"
 HEADER_READERS = (("LOGH7-STOCK-", "org/logh7/persistence/FilePlanetStockStore.class"),
                   ("LOGH7-NAV-", "org/logh7/persistence/FileNavigationStore.class"),
                   ("LOGH7-WORLD-", "org/logh7/persistence/FileWorldStateStore.class"))
+# Stock and navigation file limit of the releases whose store classes have no MAX_BYTES constant.
+OLD_STORE_BYTES = 4_000_000
 
 
 # World definition (LOGH7_WORLD_FILE) ``schema=N``: schema 1 is read by every release; a later schema
@@ -166,8 +168,8 @@ def has_constant(code: bytes, text: str) -> bool:
     return b"\x01" + len(data).to_bytes(2, "big") + data in code
 
 
-def session_schema_limit(code: bytes) -> int:
-    """Read SessionCodec.SCHEMA's JVM ConstantValue without starting the target release."""
+def int_constant(code: bytes, field: str) -> int:
+    """Read a static int field's JVM ConstantValue (0 if absent) without starting the target release."""
     stream = io.BytesIO(code)
 
     def u2():
@@ -201,7 +203,7 @@ def session_schema_limit(code: bytes) -> int:
             name, descriptor = constants[u2()], constants[u2()]
             for _ in range(u2()):
                 attribute, length = constants[u2()], u4()
-                if name == b"SCHEMA" and descriptor == b"I" and attribute == b"ConstantValue" and length == 2:
+                if name == field.encode() and descriptor == b"I" and attribute == b"ConstantValue" and length == 2:
                     value = constants[u2()]
                     return value if isinstance(value, int) else 0
                 stream.seek(length, io.SEEK_CUR)
@@ -213,7 +215,7 @@ def session_schema_limit(code: bytes) -> int:
 def session_problems(classes: dict[str, bytes], sessions: list[Path]) -> list[str]:
     if not sessions:
         return []
-    limit = session_schema_limit(classes.get(SESSION_CODEC, b""))
+    limit = int_constant(classes.get(SESSION_CODEC, b""), "SCHEMA")
     problems = []
     for directory in sessions:
         if not directory.is_dir():
@@ -230,12 +232,14 @@ def session_problems(classes: dict[str, bytes], sessions: list[Path]) -> list[st
             problems.append(f"session journal segments need session schema {SEGMENTED_SESSION_SCHEMA}: {directory}")
         for path in (checkpoint, *([previous] if previous.exists() else []), *segments):
             single = path in (checkpoint, previous)
+            # Releases that read segments also allow a checkpoint its two states.
+            frame_limit = (16 if single and limit >= SEGMENTED_SESSION_SCHEMA else 8) * 1024 * 1024
             try:
                 with path.open("rb") as stream:
                     frames = 0
                     for header in iter(lambda: stream.read(4), b""):
                         size = int.from_bytes(header, "big")
-                        if len(header) != 4 or not 4 <= size <= 8 * 1024 * 1024:
+                        if len(header) != 4 or not 4 <= size <= frame_limit:
                             raise ValueError("invalid session frame length")
                         payload, checksum = stream.read(size), stream.read(32)
                         if len(payload) != size or hashlib.sha256(payload).digest() != checksum:
@@ -316,6 +320,10 @@ def unreadable_headers(classes: dict[str, bytes], world: Path | None, characters
         for prefix, reader in HEADER_READERS:
             if head.startswith(prefix) and not has_constant(classes.get(reader, b""), head):
                 missing.append(f"{head} in {path.name}")
+            # Releases before the constant refuse a larger file at start and when saving.
+            size_limit = int_constant(classes.get(reader, b""), "MAX_BYTES") or OLD_STORE_BYTES
+            if head.startswith(prefix) and path.stat().st_size > size_limit:
+                missing.append(f"{path.stat().st_size} bytes in {path.name} (the target reads {size_limit})")
     return missing
 
 

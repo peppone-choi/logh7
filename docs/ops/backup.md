@@ -234,7 +234,7 @@ PR #307(main `b4625ee5`)이 국가별 직위·수도를 담는 창고 형식 `LO
 python tools/ops/server_release.py --health http://127.0.0.1:47901/health rollback --releases E:/logh7-releases --session E:/logh7-state/alpha/session --session E:/logh7-state/beta/session --accounts E:/logh7-state/accounts.properties --account-fame E:/logh7-state/account-fame.properties
 ```
 
-세션 검사는 `session.checkpoint`, `session.checkpoint.previous`와 모든 `session.journal*` 구간을 읽는다. 구간이 나뉜 저장은 형식 4를 읽는 릴리스만 받는다. 새 구간 파일은 있지만 전환이 끝나지 않은 저장도 이전 릴리스로의 전환을 거부한다. [구간과 되돌리기 제한](../server/session-persistence.md#옛-저장과-되돌리기).
+세션 검사는 `session.checkpoint`, `session.checkpoint.previous`와 모든 `session.journal*` 구간을 읽는다. 구간이 나뉜 저장은 형식 4를 읽는 릴리스만 받는다. 새 구간 파일은 있지만 전환이 끝나지 않은 저장도 이전 릴리스로의 전환을 거부한다. checkpoint 프레임은 형식 4를 읽는 릴리스에서 16 MiB, 그 이전 릴리스와 저널 기록은 8 MiB까지 받는다. `--world`와 `--characters` 검사는 재고·항행 파일이 대상 릴리스의 상한(상수가 없으면 4,000,000바이트)을 넘어도 거부한다. [구간과 되돌리기 제한](../server/session-persistence.md#옛-저장과-되돌리기).
 
 캐릭터·월드·DB를 함께 쓰는 배포에는 앞 절의 검사 옵션도 추가한다. 거부되면 활성·이전 릴리스 기록을 유지한다. 전환 검사는 저장 형식과 프레임 무결성을 다룬다. 전환 뒤 세션 규칙 일치와 명령 재생 성공은 별도 기동 검사로 확인한다. 공통 평판은 각 월드 백업에 들어 있지 않으므로 전체 복구 지점을 만들 때 함께 보관한다. [다중 세션의 보존 범위](multiple-sessions.md).
 

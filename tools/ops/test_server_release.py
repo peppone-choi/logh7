@@ -304,16 +304,52 @@ class ServerReleaseTest(unittest.TestCase):
         mail.write_bytes(bytes.fromhex("4c374d33") + b"old fixture")
         self.tool("activate", "old-mail", "--releases", str(self.releases), "--characters", str(characters))
 
+    @staticmethod
+    def int_class(field, value, text="unused"):
+        """Minimal class file: one int field with a ConstantValue, an unrelated larger int and a string."""
+        def utf8(data):
+            return b"\x01" + struct.pack(">H", len(data)) + data
+        return (bytes.fromhex("cafebabe0000003d0007") + utf8(field.encode()) + utf8(b"I") + utf8(b"ConstantValue") +
+                b"\x03" + struct.pack(">I", value) + b"\x03" + struct.pack(">I", 99_000_000) + utf8(text.encode()) +
+                bytes.fromhex("00000000000000000001001a0001000200010003000000020004"))
+
+    def test_stock_and_navigation_files_over_the_limit_of_the_target_are_refused(self):
+        readers = (("FilePlanetStockStore", "LOGH7-STOCK-1", "stocks.tsv", ".planet-stocks"),
+                   ("FileNavigationStore", "LOGH7-NAV-1", "navigation.tsv", ".navigation"))
+        for name in ("old", "new"):
+            with zipfile.ZipFile(self.build / "lib" / "persistence.jar", "w") as jar:
+                jar.writestr("org/logh7/persistence/FileWorldStateStore.class",
+                             self.int_class("OTHER", 1, "LOGH7-WORLD-1"))
+                for store, header, *_ in readers:
+                    jar.writestr(f"org/logh7/persistence/{store}.class",
+                                 self.int_class("MAX_BYTES" if name == "new" else "OTHER", 5_000_000, header))
+            self.tool("install", str(self.build), "--releases", str(self.releases), "--name", name)
+        world = Path(self.temp.name) / "world"
+        (world / "slot-0").mkdir(parents=True)
+        (world / "CURRENT").write_text("LOGH7-WORLD-1\t0\t1\n", encoding="latin-1")
+        characters = Path(self.temp.name) / "characters.properties"
+        characters.write_text("", encoding="latin-1")
+        options = ("--releases", str(self.releases), "--world", str(world), "--characters", str(characters))
+        for _, header, slot_name, suffix in readers:
+            for path in (world / "slot-0" / slot_name, characters.with_name(characters.name + suffix)):
+                line = f"{header}\t1\t2\n".encode()
+                path.write_bytes(line.ljust(4_000_000, b"x"))
+                self.tool("activate", "old", *options)
+                path.write_bytes(line.ljust(4_000_001, b"x"))
+                self.tool("activate", "new", *options)
+                with self.assertRaisesRegex(SystemExit, f"4000001 bytes in {path.name} .the target reads 4000000"):
+                    self.tool("rollback", *options)
+                path.write_bytes(line.ljust(5_000_001, b"x"))
+                with self.assertRaisesRegex(SystemExit, "the target reads 5000000"):
+                    self.tool("activate", "new", *options)
+                path.unlink()
+
     def test_rollback_checks_all_session_frames_and_does_not_change_pointers_on_refusal(self):
         def codec_class(schema):
-            # Minimal class-file field table with a SCHEMA int ConstantValue and an unrelated larger int.
-            return (bytes.fromhex("cafebabe0000003d0006") +
-                    b"\x01\x00\x06SCHEMA\x01\x00\x01I\x01\x00\x0dConstantValue" +
-                    b"\x03" + struct.pack(">I", schema) + b"\x03" + struct.pack(">I", 99) +
-                    bytes.fromhex("00000000000000000001001a0001000200010003000000020004"))
+            return self.int_class("SCHEMA", schema)
 
-        def frame(schema):
-            payload = struct.pack(">I", schema) + b"fixture"
+        def frame(schema, size=11):
+            payload = (struct.pack(">I", schema) + b"fixture").ljust(size, b"x")
             return struct.pack(">I", len(payload)) + payload + hashlib.sha256(payload).digest()
 
         for schema, name in ((2, "old"), (3, "new")):
@@ -370,6 +406,23 @@ class ServerReleaseTest(unittest.TestCase):
         previous.write_bytes(frame(3) * 2)
         with self.assertRaisesRegex(SystemExit, "invalid session checkpoint frame count"):
             self.tool("activate", "segmented", *options)
+        # Two states fit in a checkpoint of a release with segments; a journal record keeps the older limit.
+        over = 8 * 1024 * 1024 + 1
+        previous.write_bytes(frame(3, over))
+        checkpoint.write_bytes(frame(4, 2 * over - 2))
+        self.tool("activate", "segmented", *options)
+        checkpoint.write_bytes(frame(4, 2 * over - 1))
+        with self.assertRaisesRegex(SystemExit, "invalid session frame length"):
+            self.tool("activate", "segmented", *options)
+        checkpoint.write_bytes(frame(4))
+        segment.write_bytes(frame(3, over))
+        with self.assertRaisesRegex(SystemExit, "invalid session frame length"):
+            self.tool("activate", "segmented", *options)
+        previous.unlink()
+        segment.unlink()
+        checkpoint.write_bytes(frame(2, over))
+        with self.assertRaisesRegex(SystemExit, "invalid session frame length"):
+            self.tool("activate", "old", *options)
 
     def test_hashed_accounts_reserved_names_and_shared_fame_are_checked_without_printing_secrets(self):
         def constant(value):

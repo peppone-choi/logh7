@@ -28,11 +28,26 @@ class SessionSegmentTest {
     private fun names(at: Path = session) = Files.list(at).use { files -> files.map { it.fileName.toString() }.filter { it != "session.lock" }.sorted().toList() }
     private fun segment(start: Int) = "session.journal.%020d".format(start)
     private fun base(path: Path = checkpoint) = SessionCodec.readCheckpoint(fingerprint, FileSessionStore.readFrames(path).single())
-    private fun assertBlockedUnchanged() {
+    private fun put(path: Path, value: SessionCodec.Checkpoint, rules: String = fingerprint) =
+        Files.write(path, FileSessionStore.frame(SessionCodec.checkpoint(rules, value), SessionCodec.MAX_CHECKPOINT_FRAME))
+    private fun damage(path: Path) = Files.write(path, Files.readAllBytes(path).also { it[it.size / 2] = (it[it.size / 2].toInt() xor 1).toByte() })
+    private fun setAside() = Files.move(checkpoint, session.resolve("session.checkpoint.damaged"))
+    /** Stops a new store at [point] of the switch after record [failing]. */
+    private fun stopAt(point: StorePoint, failing: Int = 4, at: Path = session) {
+        var armed = false
+        open(at = at, failPoint = { if (armed && it == point) throw IOException("Injected at $point") }).use { store ->
+            for (n in 1 until failing) advance(store, n * 250L)
+            armed = true
+            assertFailsWith<IOException> { advance(store, failing * 250L) }
+        }
+    }
+    /** Damage must name the recovery steps and every other refusal must not. */
+    private fun assertBlockedUnchanged(message: String? = null) {
         fun contents() = Files.list(session).use { files -> files.toList() }.filter { it.fileName.toString() != "session.lock" }
             .associate { it.fileName.toString() to SessionCodec.digest(Files.readAllBytes(it)).toList() }
         val before = contents()
-        assertFails { open().close() }
+        val failure = assertFails { open().close() }
+        if (message != null) assertContains(failure.message.orEmpty(), message)
         assertEquals(before, contents())
     }
 
@@ -82,34 +97,101 @@ class SessionSegmentTest {
                 val kept = (store.load().elapsed / 250).toInt()
                 assertTrue(kept == confirmed || failed && kept == confirmed + 1, "$point at $failing kept $kept of $confirmed")
                 assertEquals(expected(kept), store.load())
-                for (n in kept + 1..24) advance(store, n * 250L)
+                assertEquals(1, store.opening.size, "$point at $failing: ${store.opening}")
+                for (n in kept + 1..17) advance(store, n * 250L)
             }
-            open(at = at).use { assertEquals(expected(24), it.load()) }
+            open(at = at).use { assertEquals(expected(17), it.load()) }
             assertEquals(2, names(at).count { it.startsWith("session.journal") }, "$point at $failing: ${names(at)}")
         }
     }
     @Test fun aStoppedSwitchIsFinishedBeforeTheNextRecord() {
-        open(failPoint = { if (it == StorePoint.SEGMENT_CREATED) throw IOException("Injected") }).use { store ->
-            for (n in 1..3) advance(store, n * 250L)
-            assertFailsWith<IOException> { advance(store, 1000) }
-        }
+        stopAt(StorePoint.SEGMENT_CREATED)
         assertEquals(3, base().schema)
         open().close()
         assertEquals(4, base().schema, "a release without segments must be refused before anything enters the new segment")
         assertEquals(4L, base().baseSeq)
         open().use { assertEquals(expected(4), it.load()) }
     }
+    @Test fun aSecondStopWhileTheSwitchIsFinishedAtStartLosesNothing() {
+        // The start itself stops at each point, first after a stopped switch and then during a recovery.
+        for (recovery in listOf(false, true)) for (point in StorePoint.entries.filter { it >= StorePoint.PREVIOUS_FORCED && it != StorePoint.SEGMENT_CREATED }) {
+            val at = directory.resolve("$recovery-$point")
+            stopAt(StorePoint.SEGMENT_CREATED, failing = 8, at = at)
+            if (recovery) Files.move(at.resolve("session.checkpoint"), at.resolve("session.checkpoint.damaged"))
+            assertFailsWith<IOException>("$recovery $point") { open(at = at, failPoint = { if (it == point) throw IOException("Injected at $point") }).close() }
+            open(at = at).use { store ->
+                assertEquals(expected(8), store.load(), "$recovery $point")
+                for (n in 9..13) advance(store, n * 250L)
+            }
+            open(at = at).use { assertEquals(expected(13), it.load()); assertEquals(1, it.opening.size) }
+        }
+    }
+    @Test fun recoveryIsRefusedWhenTheCurrentSegmentIsMissing() {
+        fill(18)
+        damage(checkpoint); setAside()
+        val active = session.resolve(segment(17)); val saved = Files.readAllBytes(active)
+        Files.delete(active)
+        assertBlockedUnchanged("the journal segment after record 16 is missing")
+        Files.write(active, saved)
+        open().use { assertEquals(expected(18), it.load()) }
+    }
+    @Test fun aFirstSwitchStoppedBeforeItsSegmentOpensWithoutRecovery() {
+        stopAt(StorePoint.PREVIOUS_RENAMED)
+        assertEquals(listOf("session.checkpoint", "session.checkpoint.previous", "session.journal"), names())
+        open().use { assertEquals(expected(4), it.load()); assertEquals(1, it.opening.size) }
+        // With the checkpoint gone too, this looks the same as a lost segment: refuse instead of guessing.
+        setAside(); assertBlockedUnchanged("the journal segment after record 4 is missing")
+    }
+    @Test fun onlyDamageLeadsToTheRecoverySteps() {
+        fill(18)
+        val saved = Files.readAllBytes(checkpoint)
+        for (broken in listOf(saved.copyOf(saved.size - 1), saved.copyOf(2), byteArrayOf(), saved + saved)) {
+            Files.write(checkpoint, broken); assertBlockedUnchanged("Damaged session.checkpoint: ")
+        }
+        Files.write(checkpoint, saved); damage(checkpoint); assertBlockedUnchanged("recovery steps")
+        put(checkpoint, SessionCodec.readCheckpoint(fingerprint, FileSessionStore.readFrames(checkpoint.also { Files.write(it, saved) }).single()), "other rules")
+        assertBlockedUnchanged("no damage was found")
+        val payload = FileSessionStore.readFrames(checkpoint).single().also { it[3] = 99 }
+        Files.write(checkpoint, FileSessionStore.frame(payload)); assertBlockedUnchanged("Unsupported session schema; no damage was found")
+        Files.delete(checkpoint); Files.createDirectory(checkpoint)
+        assertContains(assertFails { open().close() }.message.orEmpty(), "no damage was found")
+        Files.delete(checkpoint); Files.write(checkpoint, saved)
+        open().use { assertEquals(expected(18), it.load()) }
+    }
+    @Test fun aStalePreviousCheckpointIsReportedAndReplacedByTheNextSwitch() {
+        fill(8); val old = Files.readAllBytes(previous)
+        fill(18, from = 9)
+        Files.write(previous, old)
+        open().use { store ->
+            assertEquals(expected(18), store.load())
+            assertContains(store.opening.last(), "is stale (records 4-8)")
+            for (n in 19..21) advance(store, n * 250L)
+        }
+        open().use { assertEquals(listOf("Session store: last record 21, base 20, replayed segments 21"), it.opening) }
+        Files.delete(previous)
+        open().use { assertEquals(expected(21), it.load()); assertContains(it.opening.last(), "is absent") }
+    }
+    @Test fun aCheckpointHoldsTwoStatesOfARecordsSize() {
+        fill(16)
+        val big = expected(16).let { state -> state.copy(session = state.session.copy(excluded = (1..90_000).associate { "account-%050d".format(it) to null })) }
+        assertTrue(SessionCodec.worldBytes(big).size in SessionCodec.MAX_FRAME / 2..SessionCodec.MAX_FRAME)
+        put(checkpoint, base().copy(base = big, state = big)); Files.delete(previous)
+        open().use { assertEquals(big, it.load()); it.checkpoint() }
+        open().use { assertEquals(big, it.load()) }
+        assertFailsWith<IllegalArgumentException> { FileSessionStore.frame(ByteArray(SessionCodec.MAX_FRAME + 1)) }
+    }
     @Test fun aDamagedCheckpointStopsTheServerAndThePreviousOneRecoversEveryRecord() {
         fill(18)
-        val bytes = Files.readAllBytes(checkpoint)
-        bytes[bytes.size / 2] = (bytes[bytes.size / 2].toInt() xor 1).toByte()
-        Files.write(checkpoint, bytes)
-        assertBlockedUnchanged()
-        // The documented operator steps.
-        Files.move(checkpoint, session.resolve("session.checkpoint.damaged"))
-        assertBlockedUnchanged()
-        Files.move(previous, checkpoint)
-        open().use { assertEquals(expected(18), it.load()); advance(it, 19 * 250L) }
+        damage(checkpoint)
+        assertBlockedUnchanged("recovery steps")
+        // The documented operator step.
+        setAside()
+        open().use {
+            assertEquals(expected(18), it.load())
+            assertEquals(listOf("Session store: last record 18, base 16, replayed segments 13, 17",
+                "Session checkpoint was absent; recovered from session.checkpoint.previous"), it.opening)
+            advance(it, 19 * 250L)
+        }
         assertEquals(16L, base().baseSeq)
         assertEquals(expected(16), base(previous).state)
         open().use { assertEquals(expected(19), it.load()) }
