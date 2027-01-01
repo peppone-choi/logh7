@@ -158,6 +158,19 @@ static __declspec(naked) void replyKindStub() {
         ret
     }
 }
+// Opening an unread proposal or reply row marks it with 0x0f11, but 0053aea7/0053aece fill the address number (+0x120)
+// from record+0x156+2*card index: an unset name word, 36173 once and possibly 0. Zero means the personal mailbox, whose
+// unrelated mail with the same number would be marked. Send the record's own card number (+0x250) instead.
+static constexpr unsigned proposalReadMarks[2]={0x53aea7,0x53aece};
+static constexpr BYTE proposalReadExpected[8]={0x66,0x8b,0x94,0x70,0x56,0x01,0,0};
+static constexpr BYTE proposalReadCard[8]={0x66,0x8b,0x90,0x50,0x02,0,0,0x90};
+static bool installProposalReadMarks() {
+    for(unsigned address:proposalReadMarks)
+        if(memcmp(reinterpret_cast<void*>(address),proposalReadExpected,8))return false;
+    for(unsigned address:proposalReadMarks)
+        if(!patchBytes(reinterpret_cast<void*>(address),proposalReadExpected,proposalReadCard,8))return false;
+    return true;
+}
 static bool installProposalReplyRows() {
     if(memcmp(reinterpret_cast<void*>(replyItemAt),replyItemExpected,8) || memcmp(reinterpret_cast<void*>(replyKindAt),replyKindExpected,8))return false;
     BYTE item[8]={0xe9,0,0,0,0,0x90,0x90,0x90},kind[8]={0xe9,0,0,0,0,0x90,0x90,0x90};

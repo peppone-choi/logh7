@@ -399,7 +399,7 @@ class GameExchange(
                 if(result.changed && player!=null) {
                     val updated=checkNotNull(currentCharacter(account))
                     publication=Publication(updated,player,false)
-                    val name=bootstrap.galaxy.bases.single {it.id==player.baseId}.name
+                    val name=KoreanDisplayNames.base(bootstrap.galaxy.bases.single {it.id==player.baseId}.name)
                     val baseIds=listOf(player.baseId)
                     val packets=listOf(bootstrap.conditions(baseIds,result.stocks),bootstrap.places(baseIds,result.stocks,gameSeconds()))
                     presence?.refreshBaseOwnership(player.generation,connection,packets)
@@ -2204,7 +2204,8 @@ class GameExchange(
                     }
                     0x0f1c -> {
                         check(gameStarted && worldInitialized && presence != null)
-                        val message = org.logh7.protocol.ChatMessages.grid(body)
+                        val message = try { ChatMessages.grid(body) } catch (_: ChatMessages.UnsupportedText) { null }
+                            ?: return handshake.stageAll(listOf(unsupportedChat(opcode)),clearHeader=0)
                         val character=checkNotNull(currentCharacter(identity.account))
                         require(message.characterId.toLong() == character.id)
                         if (message.text.isBlank()) return null
@@ -2215,7 +2216,8 @@ class GameExchange(
                     }
                     0x0f1d -> {
                         check(gameStarted && worldInitialized && presence != null)
-                        val message = org.logh7.protocol.ChatMessages.spot(body)
+                        val message = try { ChatMessages.spot(body) } catch (_: ChatMessages.UnsupportedText) { null }
+                            ?: return handshake.stageAll(listOf(unsupportedChat(opcode)),clearHeader=0)
                         val character=checkNotNull(currentCharacter(identity.account))
                         require(message.characterId.toLong() == character.id)
                         if (message.text.isBlank()) return null
@@ -2287,7 +2289,9 @@ class GameExchange(
                         if(countrySelection!=null)countrySelectionMode=org.logh7.protocol.CountrySelectionMessages.LOTTERY
                         LobbyMessages.gameLoginOk() }
                     0x1008 -> { check(gameLoggedIn && !gameStarted && countrySelectionMode!=org.logh7.protocol.CountrySelectionMessages.LOTTERY)
-                        characters.accept(identity.account, CharacterMessages.generate(body),selectedCountry(),connection) }
+                        // 004bc72a hands 0500 to the creation window: it shows the text and reopens the same input step.
+                        try { characters.accept(identity.account, CharacterMessages.generate(body),selectedCountry(),connection) }
+                        catch (refused: CharacterCreation.Refused) { ChatMessages.invalidCommand(opcode, refused.notice) } }
                     0x1000 -> { check(gameLoggedIn && !gameStarted && body.size == 2); OriginalCharacterMessages.account(characters.fame(identity.account), characters.entries(identity.account)) }
                     0x1200 -> {
                         if(gameStarted) {
@@ -2605,7 +2609,7 @@ class GameExchange(
                                                 stocks.bases.values.filter {it.country!=null && it.country!=country}.map {it.baseId}
                                                 else org.logh7.engine.FundActions.governed(world.galaxy,stocks,character.id.toInt(),country,card=query.card)
                                             return@thenApply org.logh7.protocol.StrategyActionMessages.selections(query,ids.filter {it>query.target}.sorted().take(200)
-                                                .map {id->org.logh7.protocol.StrategyActionMessages.Selection(id,world.galaxy.bases.singleOrNull {it.id==id}?.name?.take(12) ?: "$id")})
+                                                .map {id->org.logh7.protocol.StrategyActionMessages.Selection(id,world.galaxy.bases.singleOrNull {it.id==id}?.name?.let(KoreanDisplayNames::base) ?: "$id")})
                                         }
                                         if(query.command==org.logh7.engine.FundActions.FUNDS) {
                                             // 資金投入 targets: governed planets, the two confidence choices, or same-side candidates.
@@ -2615,7 +2619,7 @@ class GameExchange(
                                                 .filter {org.logh7.engine.FundActions.canSupport(stocks, character.id.toInt(), country, it)}.map {it.id}.toSet()
                                             val rows=when(query.value) {
                                                 0 -> org.logh7.engine.FundActions.governed(world.galaxy,stocks,character.id.toInt(),country).filter {it>query.target}
-                                                    .map {id->org.logh7.protocol.StrategyActionMessages.Selection(id,world.galaxy.bases.singleOrNull {it.id==id}?.name?.take(12) ?: "$id")}
+                                                    .map {id->org.logh7.protocol.StrategyActionMessages.Selection(id,world.galaxy.bases.singleOrNull {it.id==id}?.name?.let(KoreanDisplayNames::base) ?: "$id")}
                                                 1 -> if(org.logh7.engine.FundActions.hasConfidenceIncumbent(world.galaxy,stocks,country))
                                                     listOf(1 to "지지",2 to "불지지").filter {it.first>query.target}
                                                         .map {org.logh7.protocol.StrategyActionMessages.Selection(it.first,it.second)}
@@ -2763,7 +2767,7 @@ class GameExchange(
                                                 return@thenApply org.logh7.protocol.StrategyActionMessages.selections(query,rows.map {(card,seat)->
                                                     val baseId=inventory.outfits[seat]?.baseId ?: seat
                                                     org.logh7.protocol.StrategyActionMessages.Selection(seat*512+card,
-                                                        (world.galaxy.bases.singleOrNull {it.id==baseId}?.name ?: "#$seat").take(12))})
+                                                        (world.galaxy.bases.singleOrNull {it.id==baseId}?.name?.let(KoreanDisplayNames::base) ?: "#$seat").take(12))})
                                             }
                                             val pairs=proposalPairs(inventory,me).filter {it.first>query.target}.take(200)
                                             return@thenApply org.logh7.protocol.StrategyActionMessages.selections(query,pairs.mapNotNull {(id,_,_)->
@@ -3171,7 +3175,7 @@ class GameExchange(
                                     })
                                     28 -> org.logh7.protocol.AppointmentDirectoryMessages.bases(query,selected.map {id ->
                                         val base=world.galaxy.bases.single {it.id==id}
-                                        org.logh7.protocol.AppointmentDirectoryMessages.Base(base.id,base.grid,base.name)
+                                        org.logh7.protocol.AppointmentDirectoryMessages.Base(base.id,base.grid,KoreanDisplayNames.base(base.name))
                                     })
                                     4 -> {
                                         requireNotNull(role) {"No appointment authority at selected seat"}
@@ -3451,15 +3455,31 @@ class GameExchange(
             }
         }
     }
+    private fun unsupportedChat(opcode: Int) =
+        ChatMessages.invalidCommand(opcode, "지원하지 않는 문자가 있어 보내지 않았습니다. 문자를 확인해 주세요.")
     fun close() {
         if (state == State.CLOSED) return
-        if(ticket?.purpose==SessionTickets.Purpose.GAME)characters.cancelCreation(checkNotNull(ticket).account,connection)
+        state = State.CLOSED
         countrySelection=null;countrySelectionMode=0
-        handshake.close(); state = State.CLOSED
-        presence?.remove(connection)
-        communication?.disconnected(connection)
-        if (joinRequested) admission?.disconnect(checkNotNull(ticket).account, connection)
+        // Each service forgets this connection whatever the others do; above all the account must become free to join again.
+        runAll(
+            { if(ticket?.purpose==SessionTickets.Purpose.GAME)characters.cancelCreation(checkNotNull(ticket).account,connection) },
+            { handshake.close() },
+            { presence?.remove(connection) },
+            { communication?.disconnected(connection) },
+            { if (joinRequested) admission?.disconnect(checkNotNull(ticket).account, connection) })
     }
+}
+
+/** Runs every step; the first failure is thrown afterwards with the later ones attached. */
+internal fun runAll(vararg steps: () -> Unit) {
+    var failure: Throwable? = null
+    for (step in steps) try { step() } catch (next: Throwable) {
+        val first = failure
+        // The same object thrown twice cannot suppress itself; that must not skip the remaining steps.
+        if (first == null) failure = next else if (next !== first) first.addSuppressed(next)
+    }
+    failure?.let { throw it }
 }
 
 fun loadTestAccounts(path: Path?): Map<String, String> {

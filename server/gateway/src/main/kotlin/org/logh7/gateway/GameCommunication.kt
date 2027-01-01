@@ -18,7 +18,8 @@ class GameCommunication(private val presence:GamePresence,private val generation
     private val rank:(Int)->Int?={null},private val militaryRank:(Int)->Int?=rank):AutoCloseable {
     private var current:Triple<Long,CommunicationStore,Communication>?=null
     private var messenger:Pair<Long,GameMessenger>?=null
-    private data class Offer(val from:String,val to:String,val expires:Long)
+    /** [shown] is the card the requester was shown: a disguise stays one when the exchange fails later. */
+    private data class Offer(val from:String,val to:String,val expires:Long,val shown:Wire.Peer)
     private val offers=mutableMapOf<Triple<Long,Int,Int>,Offer>()
     private val views=mutableMapOf<String,Boolean>()
     private val executor=java.util.concurrent.Executors.newSingleThreadExecutor {task->
@@ -81,7 +82,13 @@ class GameCommunication(private val presence:GamePresence,private val generation
         // manual's 120 remain stored; deleting visible mail reveals older rows.
         return listOf(Wire.begin(query))+engine.list(owner,received,post).take(100).map {Wire.item(item(it))}+Wire.end()
     }
-    private companion object {const val REPLY_ROWS=true}
+    private companion object {const val REPLY_ROWS=true;const val PROPOSAL_ROWS=300}
+    /** An office mailbox of the CD lists only these rows; their numbers are separate from stored mail numbers. */
+    private fun proposalRow(expected:Long,owner:MailIdentity,id:Int,inbox:Boolean,post:Int)=
+        proposals(expected)?.mails?.singleOrNull {it.id==id}?.let {mail->
+            val received=mail.recipient==owner.character && mail.card==post;val sent=mail.sender==owner.character && mail.senderCard==post
+            if(inbox)received || sent && !mail.pending else sent
+        } ?: false
     private fun officePost(post:Int)=post>0 && OrganizationOffices.of(post)!=null
     private fun pendingRecipient(mail:ProposalMail,character:Int,country:CountryId,offices:Collection<OfficeCard>)=
         mail.pending && mail.recipient==character && mail.originCountry==country && offices.any {
@@ -139,8 +146,16 @@ class GameCommunication(private val presence:GamePresence,private val generation
         fun who(id:Int,card:Int)=directory(expected,id)?.let {peer(ranked(it),card)} ?: Wire.Peer(id,extra=listOf(0,0,card))
         val self=peer(ranked(owner),post)
         val rows=mutableListOf<ByteArray>()
-        for(mail in state.mails.sortedBy {it.id}) {
-            if(mail.originCountry!=membership || mail.assignmentExpired)continue
+        fun listed(mail:ProposalMail)=mail.originCountry==membership && !mail.assignmentExpired && if(received)
+            mail.card==post && pendingRecipient(mail,owner.character,membership,offices) ||
+                REPLY_ROWS && !mail.pending && mail.sender==owner.character && mail.senderCard==post
+            else mail.pending && mail.sender==owner.character && mail.senderCard==post
+        // 004c2710 only logs past 300 rows and keeps writing behind its buffer: waiting rows first,
+        // soonest to expire, then the newest answers.
+        val (waiting,answered)=state.mails.filter(::listed).partition {it.pending}
+        val shown=(waiting.sortedWith(compareBy({it.expiresAt},{it.id}))+answered.sortedByDescending {it.id})
+            .take(PROPOSAL_ROWS).sortedBy {it.id}
+        for(mail in shown) {
             val type=if(mail.order)1 else 0
             if(received && mail.card==post && pendingRecipient(mail,owner.character,membership,offices))
                 rows+=listOf(Wire.suggest(Wire.Suggest(mail.id,0,0,who(mail.sender,mail.senderCard),self,mail.createdAt,
@@ -234,26 +249,45 @@ class GameCommunication(private val presence:GamePresence,private val generation
             0x0f0b -> {
                 val command=Wire.exchange(body)
                 require(command.first.personal && command.second.personal)
-                val first=checkNotNull(directory(expected,command.first.id))
-                val second=checkNotNull(directory(expected,command.second.id))
+                // Time and other people change these; the person who pressed the button needs an answer, not a closed connection.
+                fun refused(text:String)=listOf(Wire.rejected(opcode,text))
+                val first=directory(expected,command.first.id) ?: return refused("명함을 교환할 상대를 찾을 수 없습니다.")
+                val second=directory(expected,command.second.id) ?: return refused("명함을 교환할 상대를 찾을 수 없습니다.")
                 engine.synchronize(first);engine.synchronize(second)
                 require(first.character!=second.character)
-                offers.entries.removeIf {it.value.expires<=now() || it.key.first!=expected}
                 val key=Triple(expected,first.character,second.character)
+                // 0054a57b shows result 3 of phase 4 as a failed exchange; the requester waits for nothing else.
+                fun failed(requester:Int,offer:Offer) {
+                    val sender=presence.communicationMember(offer.from) ?: return
+                    if(sender.player.generation!=expected || sender.character.id.toInt()!=requester)return
+                    val identity=directory(expected,requester) ?: return
+                    publish(expected,identity,listOf(Wire.exchange(Wire.Exchange(peer(identity),offer.shown,4,3))),"")
+                }
+                val clock=now()
+                for((old,offer) in offers.entries.filter {it.value.expires<=clock || it.key.first!=expected}.map {it.key to it.value}) {
+                    offers.remove(old)
+                    // A new request for the same person replaces its expired one without a failure window in between.
+                    if(old.first==expected && !(command.phase==1 && old==key))failed(old.second,offer)
+                }
                 if(command.phase==1) {
                     own(command.first)
-                    val recipient=checkNotNull(presence.communicationMember(expected,second.character))
-                    require(sameChat(actor,recipient)) {"Name-card exchange requires a shared chat"}
-                    require(offers.size<1024 || key in offers)
-                    offers[key]=Offer(connection,recipient.connection,Math.addExact(now(),60_000))
+                    val recipient=presence.communicationMember(expected,second.character)
+                        ?: return refused("상대가 접속 중이 아니어서 명함을 건넬 수 없습니다.")
+                    if(!sameChat(actor,recipient))return refused("같은 장소나 같은 부대에 있는 상대에게만 명함을 건넬 수 있습니다.")
+                    if(offers.size>=1024 && key !in offers)return refused("명함 교환 요청이 많습니다. 잠시 뒤 다시 시도해 주세요.")
+                    val shown=offered(recipient,second)
+                    offers[key]=Offer(connection,recipient.connection,Math.addExact(clock,60_000),shown)
                     publish(expected,second,listOf(Wire.exchange(Wire.Exchange(offered(actor,first),peer(second),2,0))),connection)
-                    listOf(Wire.exchange(Wire.Exchange(peer(first),offered(recipient,second),1,0)))
+                    listOf(Wire.exchange(Wire.Exchange(peer(first),shown,1,0)))
                 } else {
                     require(command.phase==3 && command.result in 1..2);own(command.second)
-                    val offer=checkNotNull(offers.remove(key)) {"No current name-card offer"}
-                    val sender=presence.communicationMember(offer.from)
-                    require(offer.to==connection && sender!=null && sender.character.id.toInt()==first.character &&
-                        sameChat(sender,actor)) {"Name-card connection changed"}
+                    val offer=offers.remove(key) ?: return refused("명함 교환 요청이 이미 끝났습니다. 다시 요청해 주세요.")
+                    val sender=presence.communicationMember(offer.from)?.takeIf {
+                        it.player.generation==expected && it.character.id.toInt()==first.character}
+                    if(offer.to!=connection || sender==null || !sameChat(sender,actor)) {
+                        failed(first.character,offer)
+                        return refused("상대가 자리를 옮겼거나 접속을 마쳐 명함을 교환하지 못했습니다.")
+                    }
                     val result=if(command.result==2)2 else if(engine.exchange(first,second))1 else 3
                     val packet=Wire.exchange(Wire.Exchange(peer(first),peer(second),4,result))
                     // Only an accepted card names the real person; a refusal keeps the identities of the offer.
@@ -297,6 +331,7 @@ class GameCommunication(private val presence:GamePresence,private val generation
                 // Their +120 is not filled in (36173 and in-range values were both seen), so anything but a held card is acknowledged.
                 if(command.owner.id==owner.character && post(command.owner).let {it!=0 && !holds(actor,it)})return listOf(Wire.change(command,opcode))
                 own(command.owner);val post=post(command.owner)
+                if(post!=0 && proposalRow(expected,owner,command.id,command.inbox,post))return listOf(Wire.change(command,opcode))
                 val result=engine.change(owner,command.id,command.inbox,opcode==0x0f12,post)
                 result.rejection?.let {return rejection(opcode,it)}
                 listOf(Wire.change(command.copy(owner=peer(owner,post)),opcode))+inbox(engine,owner,command.inbox,post=post)

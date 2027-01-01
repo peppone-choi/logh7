@@ -67,6 +67,29 @@ class CountrySelectionWireTest {
             assertEquals(org.logh7.engine.CountryId(2),CharacterCreation(directory.resolve("characters.properties")).profiles().getValue(f.account(0)).country)
         }
     }
+    @Test fun takenOrBlankNamesAnswerWithTheNativeNoticeAndTheSameConnectionFinishesCreation() {
+        LoadFixture(directory,3,LoadMetrics(),ticking=false).use {f->
+            f.game(f.account(0),false).use {client->choice(client,2);create(client,2,"Taken")}
+            f.game(f.account(1),false).use {client->
+                choice(client,2)
+                fun refused(data:CharacterMessages.Generate,text:String) {
+                    client.send(SyntheticClient.creationBody(data))
+                    val reply=ByteBuffer.wrap(client.expect(0x0500))
+                    assertEquals(0x1008,reply.getShort(6).toInt() and 65535)
+                    assertTrue(text in reply.array().copyOfRange(10,reply.capacity()).toString(Charsets.UTF_16BE))
+                }
+                refused(initial(2,"tAKEN"),"성입니다")
+                refused(initial(2," "),"성과 이름")
+                var data=step(client,initial(2,"한글성"))
+                for(stage in 1..2)data=step(client,data.copy(category=stage))
+                refused(data.copy(category=3,shipName="STaken"),"기함 이름")
+                refused(data.copy(category=3,shipName=" "),"기함 이름")
+                for(stage in 3..4)data=step(client,data.copy(category=stage,shipName="한글기함"))
+            }
+            val saved=CharacterCreation(directory.resolve("characters.properties")).character(f.account(1))!!
+            assertEquals("한글성" to "한글기함",saved.surname to saved.shipName)
+        }
+    }
     @Test fun unaffiliatedCreationPersistsNoCountryAndCanWarpWithoutBorrowingItsShipStylesAffiliation() {
         val world=Galaxy(listOf(GalaxySystem(3,2487,4,"Empire",2),GalaxySystem(4,2488,4,"Alliance",3),
             GalaxySystem(5,2489,4,"Neutral")),listOf(GalaxyBase(1049,2488,80,0,"Port",0,20f,86400,0,0f,2f)),
@@ -123,7 +146,7 @@ class CountrySelectionWireTest {
         val fezzan=2001
         val world=Galaxy(listOf(GalaxySystem(3,2487,4,"Empire",2),GalaxySystem(4,2488,4,"Alliance",3),
             GalaxySystem(5,2489,4,"Neutral",1)),listOf(
-            GalaxyBase(neutralBase,2489,80,0,"Free Port",0,20f,86400,0,0f,2f),
+            GalaxyBase(neutralBase,2489,80,0,"ミーミル",0,20f,86400,0,0f,2f),
             GalaxyBase(fezzan,2489,80,0,"フェザーン",0,20f,86400,0,0f,2f)),
             mapOf(Power.EMPIRE to 2487,Power.ALLIANCE to 2488),
             unaffiliatedStart=UnaffiliatedStart(2489,ShipStyleId("alliance")))
@@ -179,7 +202,7 @@ class CountrySelectionWireTest {
                     },"Missing observer clock response or disconnect")
                 } else {
                     through(client,0x0b0b)
-                    assertTrue(reply().contains("Free Port 확보"))
+                    assertTrue(reply().contains("미미르 확보"))
                     val after=f.engine.snapshot()
                     assertEquals(Allegiance.Independent(id),after.planetStocks?.bases?.get(neutralBase)?.owner)
                     val bootstrap=WorldBootstrap(world)

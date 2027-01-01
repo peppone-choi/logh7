@@ -90,6 +90,14 @@ class AccountSanctionsTest {
             }
             refusal(MessengerMessages.text(MessengerMessages.Text(0, peer, "욕설")), 0x0f0f)
             refusal(MailMessages.item(MailMessages.Item(0, -1, false, peer, MailMessages.Peer(10001), 0, "제목", "욕설"), 0x0f10), 0x0f10)
+            val cut = body(ChatMessages.grid(ChatMessages.Grid(10001, 0, "가"), 0)).also { it[it.size - 2] = 0xd8.toByte() }
+            val spot = body(ChatMessages.spot(ChatMessages.Spot(10001, "가"), 0)).also { it[it.size - 2] = 0; it[it.size - 1] = 7 }
+            for ((request, opcode) in listOf(cut to 0x0f1c, spot to 0x0f1d)) {
+                second.send(request)
+                // A notice, not a closed connection; world updates may already be queued before it.
+                val packet = through(second, 0x0500).last()
+                assertEquals(opcode, ByteBuffer.wrap(packet).getShort(6).toInt() and 65535)
+            }
             grid(second, 10001, "들린다")
             assertContentEquals(through(second, 0x0f1c).last(), through(first, 0x0f1c).last(), "a muted player still hears others")
             assertTrue(accounts.lift(Kind.MUTE, "load-000"))

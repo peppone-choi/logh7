@@ -31,6 +31,7 @@
 #include "mail_peer_text.h"
 #include "return_base_data.h"
 #include "mail_delivery.h"
+#include "messenger_draft.h"
 #include "legacy_korean_glyph.h"
 #include "namecard_text.h"
 #include "messenger_text.h"
@@ -61,6 +62,7 @@
 #include "tactical_base_data.h"
 #include "tactical_notice_data.h"
 #include "flagship_weapon_data.h"
+#include "catalogue_group_data.h"
 #include "session_ending_data.h"
 #include "game_admission_data.h"
 #include "system_affiliation_data.h"
@@ -394,24 +396,184 @@ static bool wideResourceTest() {
     return count==121;
 }
 static bool mailDeliveryTest() {
-    logh::MailDelivery delivery;
+    logh::MailDelivery mail;
     int editor=0,session=0,other=0;
-    if (!delivery.begin(&editor,&session,10000,10001,0x81234567,0x76543210,L"한글 제목",L"초안\n본문")) return false;
-    if (delivery.begin(&editor,&session,10000,10001,0x81234568,0,L"중복",L"송신")) return false;
-    delivery.accepted(&other,10000,10001,0x76543210);
-    delivery.accepted(&session,10001,10000,0x76543210);
-    delivery.accepted(&session,10000,10001,1);
-    delivery.rejected(&session,0x0f11);
-    if (delivery.response || delivery.body!=L"초안\n본문") return false;
-    delivery.rejected(&session,0x0f10);
-    if (delivery.response!=2 || !delivery.draftOpen || delivery.title!=L"한글 제목") return false;
-    delivery.reset();
-    if (!delivery.begin(&editor,&session,10000,10001,0x81234568,7,L"수정",L"재편집")) return false;
-    delivery.accepted(&session,10000,10001,7);
-    if (delivery.response!=1) return false;
-    delivery.reset();
-    return !delivery.pending && !delivery.context && delivery.title.empty() &&
-        !delivery.begin(&editor,&session,10000,10001,0xffffffff,7,L"",L"");
+    const std::wstring title=L"한글 제목",body=L"초안\n본문";
+    if(mail.add(&editor,nullptr,1,2,title,body) || mail.pending || !mail.add(&editor,&session,1,2,title,body))return false;
+    if(mail.ready() || mail.send(0x80000001,11,0))return false; // Nothing leaves before the press is over.
+    mail.collecting=false;
+    if(mail.send(0xffffffff,7,0) || mail.send(1,7,0) || mail.waiting || mail.attempts.size())return false;
+    if(!mail.send(0x80000001,11,0) || mail.add(&editor,&session,1,3,title,body) || mail.recipients.size()!=1 || mail.incomplete)return false;
+    mail.accepted(&other,1,2,11);mail.accepted(&session,2,1,11);mail.accepted(&session,1,2,12);
+    mail.rejected(&session,0x0f11);mail.rejected(&other,0x0f10);
+    if(!mail.waiting || mail.finished())return false;
+    mail.rejected(&session,0x0f10,L"거절 이유");
+    if(!mail.finished() || mail.complete() || !mail.draftOpen || mail.title!=title || mail.body!=body ||
+        !mail.notice().empty())return false; // The server's own text is enough.
+    mail.stop();
+    // The line breaks the CD adds to a restored draft do not make another letter; a changed word does.
+    if(!mail.add(&editor,&session,1,2,title,L"초안\n\n본문") || mail.attempts.size()!=1 || mail.body!=body)return false;
+    mail.cancel();
+    if(mail.pending || !mail.add(&editor,&session,1,2,title,L"초안\n본론") || mail.attempts.size())return false;
+    mail.reset();
+    return !mail.pending && !mail.context && mail.title.empty();
+}
+/** An office recipient is every current holder: one press, one mail each, and nobody ever gets the same letter twice. */
+static bool mailRecipientsTest() {
+    logh::MailDelivery mail;int editor=0,session=0,other=0;
+    const std::wstring title=L"직무 연락",body=L"본문";
+    auto press=[&](std::initializer_list<unsigned> people) {
+        for(unsigned id:people)if(!mail.add(&editor,&session,1,id,title,body))return false;
+        mail.collecting=false;return true;
+    };
+    if(!press({2,3,3,2,4}) || mail.recipients.size()!=3)return false;
+    if(!mail.send(0x80000001,11,0) || mail.recipient()!=2)return false;
+    mail.accepted(&session,1,2,11);
+    if(!mail.send(0x80000002,12,0) || mail.recipient()!=3)return false;
+    mail.rejected(&session,0x0f10,L"상대의 받은 편지함이 가득 찼습니다.");
+    if(!mail.send(0x80000003,13,0) || mail.recipient()!=4)return false;
+    mail.accepted(&session,1,2,11); // A repeated answer of the first is not the third's.
+    if(!mail.waiting)return false;
+    mail.accepted(&session,1,4,13);
+    if(!mail.finished() || mail.complete() || mail.delivered()!=2)return false;
+    if(mail.notice().find(L"이미 2명에게 전달")!=0 || mail.notice().find(L"가득 찼습니다")==std::wstring::npos ||
+        mail.notice().size()>126)return false;
+    mail.stop();
+    // The same letter to the same office: only the refused person is asked, with the same number.
+    if(!press({2,3,4}) || mail.recipients.size()!=1)return false;
+    auto row=mail.send(0x80000009,99,0);
+    if(!row || row->recipient!=3 || row->high!=0x80000002 || row->low!=12)return false;
+    mail.accepted(&session,1,3,12);
+    if(!mail.complete())return false;
+    mail.settle(); // Everyone has it now: a deliberate second letter goes to all of them again.
+    if(mail.world)return false;
+    if(!press({2,3}) || mail.recipients.size()!=2 || !mail.send(0x80000011,21,0))return false;
+    mail.accepted(&session,1,2,21);
+    if(!mail.send(0x80000012,22,0))return false;
+    mail.rejected(&session,0x0f10);mail.stop();
+    // Everyone chosen already has it: nothing is sent and the press is complete.
+    if(!press({2}) || !mail.recipients.empty() || !mail.complete() || !mail.repeated())return false;
+    mail.settle();
+    // 3 still lacks it. A success for 4 alone must not make 2 get a second copy afterwards.
+    if(!press({4}) || !mail.send(0x80000014,24,0))return false;
+    mail.accepted(&session,1,4,24);
+    if(!mail.complete() || mail.repeated())return false;
+    mail.settle();
+    if(!press({2,3}) || mail.recipients.size()!=1 || mail.recipients[0]!=3)return false;
+    mail.collecting=true;mail.cancel();
+    // A new entry asks again with the same number; the server knows whether it has the mail.
+    mail.reconnected();
+    if(!press({2}))return false;
+    auto again=mail.send(0x80000099,99,0);
+    if(!again || again->high!=0x80000011 || again->low!=21)return false;
+    mail.reconnected();
+    if(!mail.finished() || mail.complete() || !mail.unanswered)return false;
+    mail.stop();
+    // Another session or writer shares nothing.
+    if(!mail.add(&editor,&other,1,2,title,body) || mail.recipients.size()!=1 || mail.attempts.size())return false;
+    mail.reset();
+    // A person who does not fit keeps the draft open, and the next press reaches those left over.
+    for(unsigned id=2;id<102;++id)if(!mail.add(&editor,&session,1,id,title,body))return false;
+    if(mail.add(&editor,&session,1,102,title,body) || !mail.incomplete)return false;
+    mail.collecting=false;
+    for(unsigned id=2;id<102;++id) {
+        if(!mail.send(0x80000000|id,id,0))return false;
+        mail.accepted(&session,1,id,id);
+    }
+    if(!mail.finished() || mail.complete() || mail.delivered()!=100)return false;
+    mail.stop();
+    for(unsigned id=2;id<103;++id)if(!mail.add(&editor,&session,1,id,title,body))return false;
+    if(mail.recipients.size()!=1 || mail.recipients[0]!=102)return false;
+    mail.reset();
+    if(!mail.add(&editor,&session,1,2,title,body) || mail.add(&other,&session,1,3,title,body))return false;
+    mail.collecting=false;
+    if(!mail.send(0x80000001,1,0))return false;
+    mail.accepted(&session,1,2,1);
+    return mail.finished() && !mail.complete(); // A failed addition alone keeps the draft.
+}
+/** An answer that never comes, or comes after the wait, neither blocks the editor nor causes a second copy. */
+static bool mailAnswerWaitTest() {
+    using Mail=logh::MailDelivery;
+    Mail mail;int editor=0,session=0;
+    const std::wstring title=L"제목",body=L"본문";
+    auto press=[&](std::initializer_list<unsigned> people) {
+        for(unsigned id:people)if(!mail.add(&editor,&session,1,id,title,body))return false;
+        mail.collecting=false;return true;
+    };
+    const unsigned start=0xfffffff0; // The tick count wraps during the wait.
+    if(!press({2,3}) || !mail.send(0x80000001,11,start) || mail.expire(start+Mail::answerWait-1) ||
+        !mail.expire(start+Mail::answerWait) || mail.expire(start+Mail::answerWait))return false;
+    if(!mail.finished() || mail.complete() || mail.notice().find(L"응답이 없어")!=0 || mail.notice().size()>126)return false;
+    mail.stop();
+    // Asked again before any answer: the same number, which the server stores once.
+    if(!press({2,3}))return false;
+    auto row=mail.send(0x80000002,12,0);
+    if(!row || row->high!=0x80000001 || row->low!=11)return false;
+    mail.expire(Mail::answerWait);mail.stop();
+    mail.accepted(&session,1,2,11); // Late success while no press runs.
+    if(!press({2,3}) || mail.recipients.size()!=1 || mail.recipients[0]!=3)return false;
+    if(!mail.send(0x80000003,13,0))return false;
+    mail.rejected(&session,0x0f10); // Could be an old answer; the real one still counts.
+    mail.accepted(&session,1,3,13);
+    if(!mail.complete())return false;
+    mail.settle();
+    // 3 was never asked because 2 did not answer: the letter stays remembered after 2 alone is done.
+    if(!press({2,3}) || !mail.send(0x80000021,31,0) || !mail.expire(Mail::answerWait))return false;
+    mail.stop();mail.accepted(&session,1,2,31);
+    if(!press({2}) || !mail.repeated())return false;
+    mail.settle();
+    if(!press({2,3}) || mail.recipients.size()!=1 || mail.recipients[0]!=3)return false;
+    mail.reset();
+    // A full-length letter still counts as the same one after the CD has added line breaks to its restored draft.
+    std::wstring full(511,L'가'),grown=full;
+    for(int i=6;i>0;--i)grown.insert(static_cast<size_t>(i)*76,1,L'\n');
+    if(!mail.add(&editor,&session,1,2,title,full))return false;
+    mail.cancel();
+    return grown.size()>511 && mail.same(&session,1,title,grown) && !mail.same(&session,1,title,grown+L"가") &&
+        !mail.same(&session,2,title,grown) && !mail.same(nullptr,1,title,grown);
+}
+static bool messengerDraftTest() {
+    logh::MessengerDraft draft;int session=0,other=0;std::wstring line=L"그대로";
+    draft.rejected(&session,0x0f0f);
+    if(draft.restore(&session,L"",line))return false;
+    draft.sent(&session,L"첫 줄");draft.sent(&session,L"둘째 줄");
+    draft.rejected(&session,0x0f10);draft.rejected(&other,0x0f0f);draft.accepted(&other,L"첫 줄");
+    if(draft.lines.size()!=2 || draft.restore(&session,L"",line))return false;
+    draft.accepted(&session,L"첫 줄");draft.rejected(&session,0x0f0f); // The second line was refused, not the first.
+    if(!draft.restore(&session,L"",line) || line!=L"둘째 줄" || draft.restore(&session,L"",line))return false;
+    // Two refusals in a row return together, also when the first is already back in the editor.
+    draft.sent(&session,L"가");draft.sent(&session,L"나");draft.sent(&session,L"다");
+    draft.rejected(&session,0x0f0f);draft.rejected(&session,0x0f0f);
+    if(!draft.restore(&session,L"",line) || line!=L"가 나")return false;
+    draft.rejected(&session,0x0f0f);
+    if(!draft.restore(&session,L"가 나",line) || line!=L"가 나 다")return false;
+    draft.sent(&session,L"라");draft.rejected(&session,0x0f0f);line=L"그대로";
+    if(draft.restore(&session,L"새로 쓰는 글",line) || line!=L"그대로" || !draft.refused.empty())return false;
+    // A line that was never answered does not shift the later ones.
+    draft.sent(&session,L"유실");draft.sent(&session,L"도착");draft.sent(&session,L"거절");
+    draft.accepted(&session,L"도착");draft.rejected(&session,0x0f0f);
+    if(!draft.restore(&session,L"",line) || line!=L"거절")return false;
+    draft.sent(&session,L"이전 접속");draft.rejected(&session,0x0f0f);
+    if(draft.restore(&other,L"",line) || draft.lines.size() || draft.refused.size())return false;
+    // Another character, or leaving the game, forgets everything; the same one keeps it.
+    draft.observe(&session,7);draft.sent(&session,L"하나");draft.sent(&session,L"둘");draft.rejected(&session,0x0f0f);
+    draft.observe(&session,7);
+    if(draft.lines.size()!=1 || draft.refused!=L"하나")return false;
+    draft.observe(&session,8);
+    if(draft.lines.size() || draft.refused.size())return false;
+    draft.sent(&session,L"셋");draft.observe(&session,0);
+    return draft.lines.empty() && !draft.world;
+}
+/** The CD editor inserts a composed syllable whole or not at all, so at the limit the text still ends on a full syllable. */
+static bool koreanInputLimitTest() {
+    std::string bytes;
+    for(int i=0;i<127;++i)bytes+="\xb0\xa1";
+    std::wstring text;
+    if(!logh::mailInputText(bytes.c_str(),logh::mailTitleUnits,text,949) || text.size()!=127 || text.back()!=L'가')return false;
+    std::wstring kept=text;
+    // One more syllable is refused, a half syllable too; neither replaces or shortens the previous text.
+    return !logh::mailInputText((bytes+"\xb0\xa1").c_str(),logh::mailTitleUnits,text,949) &&
+        !logh::mailInputText(bytes.substr(0,bytes.size()-1).c_str(),logh::mailTitleUnits,text,949) && text==kept;
 }
 static bool proposalApprovalTest() {
     unsigned char record[36];memset(record,0xcc,sizeof(record));
@@ -969,9 +1131,12 @@ static bool tacticalNoticesTest() {
     for (size_t i = 0; i < count; ++i) {
         if (logh::tacticalNoticeFallback(118, rows[i].index, missing, rows[i].motion) != rows[i].marker ||
             logh::tacticalNoticeFallback(118, rows[i].index, "NO TABLE", rows[i].motion) != rows[i].marker ||
-            logh::tacticalNoticeFallback(118, rows[i].index, valid, rows[i].motion) != valid ||
+            // Rows 0..6 exist on the CD as cargo names, so the tactical lookup replaces them too.
+            logh::tacticalNoticeFallback(118, rows[i].index, valid, rows[i].motion) != (rows[i].index < 7 ? rows[i].marker : valid) ||
             logh::tacticalNoticeFallback(117, rows[i].index, missing, rows[i].motion) != missing ||
-            logh::tacticalNoticeFallback(118, rows[i].index, nullptr, rows[i].motion)) return false;
+            rows[i].index > 6 && logh::tacticalNoticeFallback(118, rows[i].index, nullptr, rows[i].motion)) return false;
+        // The fragment scan is a strstr, so no marker may contain another.
+        for (size_t j = 0; j < count; ++j) if (i != j && strstr(rows[i].marker, rows[j].marker)) return false;
     }
     if (strcmp(logh::tacticalMissionNotice("LOGH7_TACTICAL_MISSION_RETREAT", false), "LOGH7_TACTICAL_MISSION_PROPOSED") ||
         strcmp(logh::tacticalMissionNotice("LOGH7_TACTICAL_MISSION_RETREAT", true), "LOGH7_TACTICAL_MISSION_RETREAT") ||
@@ -982,13 +1147,12 @@ static bool tacticalNoticesTest() {
     {
         std::string encoded;std::wstring back;
         if (!logh::encodeKoreanResource(L"[ \ub300\uc9c0 \uacf5\uaca9 ]\n\uc801 \ud589\uc131\uc758 \uc218\ube44\ub300\ub97c \uacf5\uaca9\ud569\ub2c8\ub2e4.\n\uae30\ud568 \ubb3c\uc790 100",encoded))return false;
-        if (logh::encodeKoreanResource(L"\u3042",encoded))return false;
+        if (logh::encodeKoreanResource(L"\u00e9",encoded) || logh::encodeKoreanResource(L"\ue000",encoded))return false;
         if (!logh::hasHangul(L"A\uc591") || logh::hasHangul(L"\u30e4\u30f3") || logh::hasHangul(nullptr))return false;
         logh::encodeKoreanResource(L"A\uac00",encoded);
         if (encoded.size()!=3 || encoded[0]!='A' || static_cast<unsigned char>(encoded[1])!=0xf0 || static_cast<unsigned char>(encoded[2])!=0x41)return false;
     }
-    if (logh::tacticalNoticeFallback(118, 0, missing) != missing ||
-        logh::tacticalNoticeFallback(118, 63, missing) != missing) return false;
+    if (logh::tacticalNoticeFallback(118, 63, missing) != missing) return false;
     if (strcmp(logh::tacticalNoticeFallback(118, 10, missing, 3), "LOGH7_TACTICAL_TURN") ||
         strcmp(logh::tacticalNoticeFallback(118, 10, missing, 4), "LOGH7_TACTICAL_PARALLEL") ||
         strcmp(logh::tacticalNoticeFallback(118, 10, missing, 99), "LOGH7_TACTICAL_DESTINATION") ||
@@ -999,11 +1163,11 @@ static bool tacticalNoticesTest() {
         const BYTE native[5] = {0xe8, 0x24, 0x04, 0x06, 0x00};
         if (call + 5 + *reinterpret_cast<const unsigned*>(native + 1) != 0x522010) return false;
         if (!logh::tacticalWindowNoticeCall(call) || !logh::tacticalWindowNoticeCall(0x5104b2) ||
-            logh::tacticalWindowNoticeCall(0x4c1bb8) || logh::tacticalWindowNoticeCall(0x4c1bf9) ||
+            !logh::tacticalWindowNoticeCall(0x4c1bb8) || !logh::tacticalWindowNoticeCall(0x517b2b) || logh::tacticalWindowNoticeCall(0x4c1bf9) ||
             logh::tacticalWindowNoticeCall(0x4c19e0)) return false;
         if (strcmp(logh::tacticalNoticeFallback(118, 38, missing), "LOGH7_TACTICAL_SITUATION_ENDED") ||
             logh::tacticalNoticeFallback(118, 38, valid) != valid ||
-            logh::tacticalNoticeFallback(118, 37, missing) != missing) return false;
+            strcmp(logh::tacticalNoticeFallback(118, 37, missing), "LOGH7_TACTICAL_SITUATION_BEGAN")) return false;
         const wchar_t* body = nullptr;
         for (size_t i = 0; i < count; ++i) if (rows[i].index == 38) body = rows[i].text;
         std::string encoded; std::wstring back;
@@ -1017,6 +1181,17 @@ static bool tacticalNoticesTest() {
     const std::string mixed = std::string("[5]\x90\xed\x8a\xcd ") + rows[0].marker + rows[4].marker + "!";
     if (!logh::tacticalNoticeFragment(mixed.c_str(), decoded) ||
         decoded != std::wstring(L"[5]戦艦 ") + rows[0].text + rows[4].text + L"!") return false;
+    // 0442: the base name is UTF-16. Hangul, ASCII, Hangul whose raw UTF-16 bytes are not CP932, and a letter outside both.
+    for (const wchar_t* name : {L"하이네센", L"Heinessen", L"게른스하임", L"볼페르스도르프", L"Hé", L""}) {
+        std::string narrow;
+        logh::formatNameArgument(name, narrow);
+        const std::string occupied = std::string(logh::tacticalNoticeFallback(118, 4, "cargo")) + narrow +
+            logh::tacticalNoticeFallback(118, 5, "cargo");
+        if (!logh::tacticalNoticeFragment(occupied.c_str(), decoded) ||
+            decoded != std::wstring(L"거점 점령: ") + name + L" - 아군이 점령했습니다.\n") return false;
+    }
+    std::string unheld;
+    if (strcmp(logh::formatNameArgument(L"Aéééééééééééééé", unheld), "A??????????????") || *logh::formatNameArgument(nullptr, unheld)) return false;
     const std::string invalid = std::string("\x81") + rows[0].marker;
     decoded = L"unchanged";
     return !logh::tacticalNoticeFragment(invalid.c_str(), decoded) && decoded == L"unchanged";
@@ -1307,6 +1482,64 @@ static bool runtimeKoreanGlyphTest() {
         return false;
     size_t none=0;
     return !logh::koreanGlyphIndex(0x3042,none) && !logh::koreanGlyphIndex(0xae41,none,false);
+}
+// Player names: Hangul mixed with kanji and full-width marks, Japanese alone, and what CP932 cannot hold.
+static bool runtimeNameTest() {
+    for (const wchar_t* name : {L"김漢（하）ヤン",L"ヤン・ウェンリー",L"楊威利",L"뷁쀍é이",L"é"}) {
+        std::string narrow;std::wstring wide;
+        if (!logh::narrowRuntimeName(name,narrow) || !logh::japaneseFragment(narrow.c_str(),wide) || wide!=name) return false;
+    }
+    std::string narrow;
+    if (!logh::narrowRuntimeName(L"ééééééééééééé",narrow) || narrow.size()!=58 || logh::narrowRuntimeName(L"éééééééééééééé",narrow)) return false;
+    return !logh::narrowRuntimeName(L"Yang",narrow) && !logh::narrowRuntimeName(L"",narrow) && !logh::narrowRuntimeName(nullptr,narrow);
+}
+static int officeCardSeenDepartment;
+static void* officeCardSeenPerson;
+static int __cdecl officeCardRecorder(int department,void* person) {
+    officeCardSeenDepartment=department;officeCardSeenPerson=person;
+    return 0x1234;
+}
+// 004f69fa keeps the person at [esp+14] before the push; 004f5d8e keeps it in ebx. Both must give back the whole stack.
+static bool officeCardThunksTest() {
+    logh::officeCardNameTarget=officeCardRecorder;
+    int listPerson=0,detailPerson=0,answer=0,before=0,after=0;
+    void* person=&listPerson;
+    __asm {
+        mov before, esp
+        mov eax, person
+        sub esp, 20h
+        mov dword ptr [esp+14h], eax
+        push 12
+        call logh::officeCardListName
+        mov answer, eax
+        add esp, 20h
+        mov after, esp
+        mov esp, before
+    }
+    if (answer!=0x1234 || before!=after || officeCardSeenDepartment!=12 || officeCardSeenPerson!=&listPerson) return false;
+    person=&detailPerson;answer=0;
+    __asm {
+        mov before, esp
+        mov ebx, person
+        push 14
+        call logh::officeCardDetailName
+        mov answer, eax
+        mov after, esp
+        mov esp, before
+    }
+    logh::officeCardNameTarget=nullptr;
+    return answer==0x1234 && before==after && officeCardSeenDepartment==14 && officeCardSeenPerson==&detailPerson;
+}
+static bool catalogueGroupsTest() {
+    for (const auto& row : logh::catalogueGroupPushes) {
+        if (row.native-row.held!=(row.native==120 ? 7 : 5)) return false;
+        for (const auto& other : logh::catalogueGroupPushes) if (&row!=&other && row.push==other.push) return false;
+    }
+    // A unit commander card takes the unit's name only from a cached unit of the card's own kind.
+    BYTE unit[28]={};
+    if (logh::officeCardNameKind(1,11,nullptr)!=2 || logh::officeCardNameKind(1,11,unit)!=1 || logh::officeCardNameKind(1,13,unit)!=2) return false;
+    unit[4]=3;
+    return logh::officeCardNameKind(1,14,unit)==1 && logh::officeCardNameKind(0,14,nullptr)==0 && logh::officeCardNameKind(2,15,unit)==2;
 }
 static int homeSpotLabelTest() {
     // Captured 0321: residence facility kind 16, spot kind 12, ID 10493213; 0e00 owner 10010.
@@ -1814,10 +2047,12 @@ static int runGuard(int argc, wchar_t** argv) {
     if (!logh::groundPanelFriendly(1,false,true) || logh::groundPanelFriendly(2,true,true) ||
         !logh::groundPanelFriendly(0,true,true) || logh::groundPanelFriendly(0,true,false)) return 270;
     if(!runtimeKoreanGlyphTest())return 95;
+    if(!runtimeNameTest())return 177;
+    if(!catalogueGroupsTest() || !officeCardThunksTest())return 178;
     if(!environmentShaderTest())return 96;
     if(!fortressMenuAuthorityTest())return 97;
     if(!commanderMenuTest())return 196;
-    if (!mailTextTest() || !mailDeliveryTest() || !mailRefreshTest() || !proposalApprovalTest() || !proposalDetailCaptionTest()) return 252;
+    if (!mailTextTest() || !mailDeliveryTest() || !mailRecipientsTest() || !mailAnswerWaitTest() || !messengerDraftTest() || !koreanInputLimitTest() || !mailRefreshTest() || !proposalApprovalTest() || !proposalDetailCaptionTest()) return 252;
     if (!assignmentMailTest()) return 197;
     if (!legacyKoreanGlyphTest()) return 253;
     if (!nameCardDisplayTest()) return 254;
@@ -2204,7 +2439,8 @@ static int runGuard(int argc, wchar_t** argv) {
     if (logh::portraitLineBreak(L"가나다라마바사아")!=L"가나다라마바사아" ||
         logh::portraitLineBreak(L"가나다라마바사아／大将")!=L"가나다라마바사아\n／大将" ||
         logh::portraitLineBreak(L"123456789012345가")!=L"123456789012345\n가" ||
-        logh::portraitLineBreak(L"日本 ABC 한글／少佐")!=L"日本 ABC 한글／\n少佐") return 211;
+        logh::portraitLineBreak(L"日本 ABC 한글／少佐")!=L"日本 ABC 한글／\n少佐" ||
+        logh::portraitLineBreak(L"뷁쀍é이뷁쀍é이뷁／少佐")!=L"뷁쀍é이뷁쀍é이\n뷁／少佐") return 211;
     std::wstring inputResult=L"unchanged";
     if (!logh::inputFragment("ABC 123",inputResult) || inputResult!=L"ABC 123") return 201;
     if (logh::inputFragment("\x81",inputResult,949) || inputResult!=L"ABC 123") return 202;

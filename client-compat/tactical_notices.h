@@ -2,6 +2,7 @@
 #pragma once
 #include "tactical_notice_data.h"
 #include "korean_text.h"
+#include "display_text.h"
 #include <intrin.h>
 static const unsigned tacticalNoticeCalls[] = {0x50e0cc, 0x50e0fb, 0x50eaf1, 0x50eb08, 0x50f6b3, 0x50f426,
     0x50ffa5, 0x50ffe3, 0x510363, 0x5104b2,
@@ -30,7 +31,11 @@ static const unsigned tacticalNoticeCalls[] = {0x50e0cc, 0x50e0fb, 0x50eaf1, 0x5
     // 0425 NotifyWarpedShip (004c1990): a departing unit matched a grid player's flagship (118/57, CD group has 0..6).
     0x4c19e0,
     // 0f1f flag 0 (byte 0 != 1 at 004c1baa): 118/38 NO DATA reaches the mode-5 modal via 00517af0 (work/fortress-ui-evidence).
-    0x4c1be7};
+    0x4c1be7,
+    // Same modal: 0f1f flag 1 (118/37), no own flagship (118/36) and the title (118/0, a cargo name on this CD).
+    0x4c1bb8, 0x50d2e9, 0x517b2b,
+    // 0442 occupation (118/4 + name + 118/5 or 6), 0412 sortie (118/1), 040d formation (118/30, 45), blocked path (118/31).
+    0x4bec59, 0x4bec7d, 0x50fdc1, 0x51027f, 0x5102c3, 0x50ecb3};
 // Window callers (logh::tacticalWindowNoticeCalls) show text outside the chat log, so the chat marker would show raw
 // (0x5104b2 seen 2026-11-03, work/fortress-tab-20261103): they get the catalogue's private CP932 form instead.
 static const char* tacticalWindowNotice(unsigned index, const char* marker) {
@@ -80,7 +85,17 @@ static void tacticalNoticeCall(unsigned address, BYTE (&bytes)[5], const void* f
     const LONG offset = static_cast<LONG>(reinterpret_cast<const BYTE*>(function) - reinterpret_cast<const BYTE*>(address) - 5);
     memcpy(bytes + 1, &offset, sizeof(offset));
 }
+// 004bec8d: cdecl 00646616(CString*, "%s%s%s", 118/4, base name, 118/5 or 6). The name pushed at 004bec73 is unit +6bc,
+// which 004c3c33..59 fills with UTF-16, so the native ANSI format read its bytes as letters.
+static int __cdecl formatOccupationNotice(void* string, const char* format, const char* head, const wchar_t* name, const char* tail) {
+    std::string narrow;
+    return reinterpret_cast<int(__cdecl*)(void*, const char*, ...)>(0x646616)
+        (string, format, head, logh::formatNameArgument(name, narrow), tail);
+}
 static bool verifyTacticalNotices() {
+    BYTE expectedFormat[5];
+    tacticalNoticeCall(0x4bec8d, expectedFormat, reinterpret_cast<const void*>(0x646616));
+    if (memcmp(reinterpret_cast<const void*>(0x4bec8d), expectedFormat, sizeof(expectedFormat))) return false;
     BYTE expectedDialog[5];
     tacticalNoticeCall(0x50ff8a, expectedDialog, reinterpret_cast<const void*>(0x54ed00));
     if (memcmp(reinterpret_cast<const void*>(0x50ff8a), expectedDialog, sizeof(expectedDialog))) return false;
@@ -96,6 +111,10 @@ static bool installTacticalNotices() {
     tacticalNoticeCall(0x50ff8a, expectedDialog, reinterpret_cast<const void*>(0x54ed00));
     tacticalNoticeCall(0x50ff8a, dialogCall, reinterpret_cast<const void*>(&tacticalRetreatConfirmation));
     if (!patchBytes(reinterpret_cast<void*>(0x50ff8a), expectedDialog, dialogCall, sizeof(expectedDialog))) return false;
+    BYTE expectedFormat[5], formatCall[5];
+    tacticalNoticeCall(0x4bec8d, expectedFormat, reinterpret_cast<const void*>(0x646616));
+    tacticalNoticeCall(0x4bec8d, formatCall, reinterpret_cast<const void*>(&formatOccupationNotice));
+    if (!patchBytes(reinterpret_cast<void*>(0x4bec8d), expectedFormat, formatCall, sizeof(expectedFormat))) return false;
     for (unsigned address : tacticalNoticeCalls) {
         BYTE expected[5], replacement[5];
         tacticalNoticeCall(address, expected, reinterpret_cast<const void*>(0x522010));

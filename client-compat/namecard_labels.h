@@ -61,8 +61,8 @@ static bool installNameCardLabels() {
         BYTE expected[5]={0xbf};memcpy(expected+1,&row.source,4);
         const auto source=reinterpret_cast<const char*>(row.source);
         const auto translated=logh::koreanStaticResource(source);
-        // Incoming scratch is 128 bytes. Keep its original non-escaped name
-        // copy <=54 bytes and this translated suffix <=64, including room for NUL.
+        // Incoming scratch is 128 bytes. Its name copy is at
+        // most 58 bytes (the escaped form of 13 units) and this translated suffix <=64, including room for NUL.
         if (memcmp(reinterpret_cast<void*>(row.address),expected,5) || translated==source || strlen(translated)>64) return false;
     }
     for (const auto& row:calls) {

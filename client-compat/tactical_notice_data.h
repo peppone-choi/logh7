@@ -68,14 +68,29 @@ inline const TacticalNotice* tacticalNotices(size_t& count) {
         {57, 0, "LOGH7_TACTICAL_PLAYER_DEPARTED", L"플레이어 한 명이 전장을 이탈했습니다.\n"},
         // 0f1f flag 0 (004c1be7): the release modal's body. Ordinary tactical ends use it too, so the text stays neutral.
         {38, 0, "LOGH7_TACTICAL_SITUATION_ENDED", L"전술 상황이 종료되었습니다.\n"},
+        // 0f1f flag 1 (004c1bb8), the same modal's title (00517b2b) and the own-flagship-missing exit (0050d2e9).
+        {37, 0, "LOGH7_TACTICAL_SITUATION_BEGAN", L"전술 상황이 발생했습니다.\n"},
+        {0, 0, "LOGH7_TACTICAL_MODAL_TITLE", L"전술 통지"},
+        {36, 0, "LOGH7_TACTICAL_FLAGSHIP_ABSENT", L"전장에 기함이 없어 전략 화면으로 돌아갑니다.\n"},
+        // 0442 NotifyFinishOccupation (004beba0): "%s%s%s" = 118/4, base name, 118/5 own power or 118/6 another power.
+        {4, 0, "LOGH7_TACTICAL_OCCUPIED_BASE", L"거점 점령: "},
+        {5, 0, "LOGH7_TACTICAL_OCCUPIED_OWN", L" - 아군이 점령했습니다.\n"},
+        {6, 0, "LOGH7_TACTICAL_OCCUPIED_OTHER", L" - 적군이 점령했습니다.\n"},
+        // 0412 sortie sent per stationed unit (004b4600), appended to the unit name.
+        {1, 0, "LOGH7_TACTICAL_SORTIE_SENT", L" 출격을 요청했습니다.\n"},
+        // 040d formation (004b4780): no ship to order, or the request was sent.
+        {30, 0, "LOGH7_TACTICAL_FORMATION_EMPTY", L"대형을 지정할 함선이 없습니다.\n"},
+        {45, 0, "LOGH7_TACTICAL_FORMATION_SENT", L"대형 변경을 요청했습니다.\n"},
+        // 004b3700 found a base across the fortress path segment.
+        {31, 0, "LOGH7_TACTICAL_PATH_BLOCKED", L"거점에 가로막혀 그 위치로는 이동할 수 없습니다.\n"},
     };
     count = sizeof(rows) / sizeof(rows[0]);
     return rows;
 }
 // Lookups whose text goes to a window or modal instead of the chat log, so a marker would show raw:
 // 005104b2 (118/60) base-support empty list, 004c1be7 (118/38) 0f1f flag-0 body passed to 00517af0.
-// 004c1bb8 (flag 1, 118/37) is not hooked.
-static constexpr unsigned tacticalWindowNoticeCalls[] = {0x5104b2, 0x4c1be7};
+// 004c1bb8 (118/37), 0050d2e9 (118/36) and 00517b2b (118/0, the title) belong to the same modal.
+static constexpr unsigned tacticalWindowNoticeCalls[] = {0x5104b2, 0x4c1be7, 0x4c1bb8, 0x50d2e9, 0x517b2b};
 inline bool tacticalWindowNoticeCall(unsigned call) {
     for (unsigned address : tacticalWindowNoticeCalls) if (address == call) return true;
     return false;
@@ -87,7 +102,8 @@ inline const char* tacticalMissionNotice(const char* marker, bool chief) {
     return marker;
 }
 inline const char* tacticalNoticeFallback(unsigned group, unsigned index, const char* original, unsigned motion = 0) {
-    if (group != 118 || !missingTacticalText(original)) return original;
+    // The CD's group 118 is the seven-row cargo table (0..6), so a tactical lookup there reads a cargo name, not NO DATA.
+    if (group != 118 || (index > 6 && !missingTacticalText(original))) return original;
     size_t count; const auto rows = tacticalNotices(count);
     for (size_t i = 0; i < count; ++i)
         if (rows[i].index == index && rows[i].motion && rows[i].motion == motion) return rows[i].marker;

@@ -51,6 +51,8 @@ class Messenger(private val generation:Long,private val currentGeneration:()->Lo
         online.remove(endpoint.character)
         return events
     }
+    /** False once another connection of the same character or account has taken over. */
+    @Synchronized fun current(endpoint:Endpoint)=online[endpoint.character]==endpoint
     @Synchronized fun directory(endpoint:Endpoint):List<Endpoint> {
         owned(endpoint);return online.values.filter {it!=endpoint}.toList()
     }

@@ -3,10 +3,19 @@
 #include "mail_text.h"
 #include "mail_delivery.h"
 #include "mail_refresh.h"
+#include "messenger_draft.h"
+#include "input_notice.h"
 
 static thread_local logh::MailDelivery mailDelivery;
 static thread_local void* mailEditorContext=nullptr;
 static thread_local logh::MailRefresh mailRefresh;
+static thread_local logh::MessengerDraft messengerDraft;
+static constexpr wchar_t mailTextNotice[]=L"편지를 보내지 않았습니다. 제목은 127자, 본문은 511자까지 쓸 수 있으며 지원하지 않는 문자는 보낼 수 없습니다.";
+static constexpr wchar_t mailRecipientNotice[]=L"편지를 보내지 않았습니다. 지금 편지를 받을 사람이 없습니다. 받는 이를 다시 선택해 주세요.";
+static constexpr wchar_t mailRequestNotice[]=L"편지를 보내지 못했습니다. 작성한 내용은 그대로 있습니다. 잠시 뒤 다시 보내 주세요.";
+static constexpr wchar_t mailClosedNotice[]=L"편지 창이 바뀌어 전달 여부를 확인하지 못했습니다. 보낸 편지함을 확인해 주세요.";
+static constexpr wchar_t mailRepeatedNotice[]=L"이미 전달된 편지입니다. 또 보내려면 글을 조금 바꿔 주세요.";
+static constexpr wchar_t messengerTextNotice[]=L"메신저 글을 보내지 않았습니다. 511자까지 쓸 수 있으며 지원하지 않는 문자는 보낼 수 없습니다.";
 // New-mail mark (user decision 2026-11-01: the CD has no closed-mailbox notice, so the DLL marks the HUD). The server
 // pushes the whole personal inbox on every delivery; the native list (world+0x457770 count, 0x75c records from
 // world+0x457774, +8 read flag) holds it until another folder's 0x0f08 replaces it.
@@ -47,13 +56,46 @@ static bool mailRequestNonce(unsigned& high,unsigned& low) {
     return ok;
 }
 static BYTE __fastcall mailNativeSend(void* world,void*,unsigned seconds,unsigned selector,BYTE* record) {
-    if (selector==0x4c && record && mailDelivery.pending && mailDelivery.world==world &&
-        at<unsigned>(record,0x0c)==mailDelivery.sender && at<unsigned>(record,0x130)==mailDelivery.recipient) {
-        at<unsigned>(record,0)=mailDelivery.requestId;
-        at<unsigned>(record,4)=mailDelivery.requestReference;
+    if (selector==0x4c && record && mailDelivery.waiting && mailDelivery.world==world &&
+        at<unsigned>(record,0x0c)==mailDelivery.sender && at<unsigned>(record,0x130)==mailDelivery.recipient()) {
+        if (const auto attempt=mailDelivery.attempt(mailDelivery.recipient())) {
+            at<unsigned>(record,0)=attempt->high;
+            at<unsigned>(record,4)=attempt->low;
+        }
     }
     // The original sender still serializes/encrypts the native record.
     return reinterpret_cast<BYTE(__thiscall*)(void*,unsigned,unsigned,BYTE*)>(0x4b78a0)(world,seconds,selector,record);
+}
+static unsigned mailCharacter(void* world) {
+    return world && at<void*>(world,8) ? reinterpret_cast<unsigned(__thiscall*)(void*)>(0x4b5b80)(at<void*>(world,8)) : 0;
+}
+/** Runs in the CD's own messenger tick, which has just been given the live window: a packet handler has no such proof. */
+static void restoreMessengerDraft(void* context,void* world) {
+    messengerDraft.observe(world,mailCharacter(world));
+    if(messengerDraft.refused.empty())return;
+    void* gui=at<void*>(context,0x10);
+    void* widget=at<void*>(context,0x2c);
+    if(!world || !gui || !widget || !at<BYTE>(widget,8) || at<int>(widget,0)!=3) {messengerDraft.closed();return;}
+    const char* typed=nullptr;
+    reinterpret_cast<void*(__thiscall*)(void*,const char**,void*)>(0x505080)(gui,&typed,widget);
+    std::wstring current,line;
+    bool known=false;
+    try { known=typed && logh::inputFragment(typed,current); } catch (...) { }
+    reinterpret_cast<void(__thiscall*)(const char**)>(0x64c0d6)(&typed);
+    if(!known) {messengerDraft.closed();return;} // Never overwrite a text that could not be read.
+    if(messengerDraft.restore(world,current,line))
+        reinterpret_cast<void(__thiscall*)(void*,void*,const wchar_t*)>(0x505000)(gui,widget,line.c_str());
+}
+static void __fastcall messengerTick(void* context,void*) {
+    try { restoreMessengerDraft(context,*reinterpret_cast<void**>(0x7ccffc)); } catch (...) { messengerDraft.closed(); }
+    reinterpret_cast<void(__thiscall*)(void*)>(0x543570)(context);
+}
+/** At most 126 units of a received 0500 text (+3 count, +4 UTF-16). */
+static std::wstring receivedNotice(const BYTE* record) {
+    const auto text=reinterpret_cast<const wchar_t*>(record+4);
+    unsigned length=0;
+    while(length<126 && length<record[3] && text[length])++length;
+    return std::wstring(text,length);
 }
 static void receivedMailOutcome(void* world,unsigned opcode,const BYTE* record) {
     // The shared outfit/session dispatcher already ran the original handler.
@@ -62,8 +104,27 @@ static void receivedMailOutcome(void* world,unsigned opcode,const BYTE* record) 
     if ((opcode&0xffff)==0x0f10)
         mailDelivery.accepted(world,at<unsigned>(const_cast<BYTE*>(record),0x0c),
             at<unsigned>(const_cast<BYTE*>(record),0x130),at<unsigned>(const_cast<BYTE*>(record),4));
-    else if ((opcode&0xffff)==0x0500)
-        mailDelivery.rejected(world,*reinterpret_cast<const unsigned short*>(record));
+    else if ((opcode&0xffff)==0x0500) {
+        const unsigned type=*reinterpret_cast<const unsigned short*>(record);
+        try {
+            if (type==0x0f10) mailDelivery.rejected(world,type,receivedNotice(record));
+            else messengerDraft.rejected(world,type);
+        } catch (...) { mailDelivery.rejected(world,type); }
+    }
+    else if ((opcode&0xffff)==0x0f0f) {
+        // +4 is the writer, +12a the text (00543ce7/004bd325). The server returns an accepted line to its writer.
+        const auto data=const_cast<BYTE*>(record);
+        std::wstring line;
+        const unsigned owner=mailCharacter(world);
+        if (owner && at<unsigned>(data,4)==owner) try {
+            if (logh::mailWideText(reinterpret_cast<const wchar_t*>(data+0x12a),logh::mailBodyUnits,line))
+                messengerDraft.accepted(world,line);
+        } catch (...) { }
+    }
+    else if ((opcode&0xffff)==0x0f01) {
+        // World data of a new entry (0f00): answers to the previous connection's requests can no longer come.
+        messengerDraft=logh::MessengerDraft{};mailDelivery.reconnected();
+    }
     else if ((opcode&0xffff)==0x0f08) {
         const auto data=const_cast<BYTE*>(record);
         mailRefresh.begin(world,at<unsigned>(data,0),at<BYTE>(data,0x125)!=0,
@@ -72,38 +133,67 @@ static void receivedMailOutcome(void* world,unsigned opcode,const BYTE* record) 
         mailInboxWorld=inbox ? world : nullptr;mailInboxOwner=inbox ? at<unsigned>(data,0) : 0;
     } else if ((opcode&0xffff)==0x0f09)mailRefresh.end(world);
 }
+static BYTE sendMailRecord(unsigned sender,unsigned recipient,const char* const* title,const char* const* body,
+    const std::wstring& wideTitle,const std::wstring& wideBody);
+/** The next person of the press, once the previous one's mail is answered. */
+static void sendNextMail() {
+    if (!mailDelivery.ready()) return;
+    unsigned high=0,low=0;
+    if (!mailRequestNonce(high,low)) { mailDelivery.giveUp();return; }
+    const char* empty=""; // The pools take the wide text; the ANSI arguments are not read.
+    try {
+        if (!mailDelivery.send(high,low,GetTickCount())) { mailDelivery.giveUp();return; }
+        sendMailRecord(mailDelivery.sender,mailDelivery.recipient(),&empty,&empty,mailDelivery.title,mailDelivery.body);
+    } catch (...) { mailDelivery.giveUp(); }
+}
+static void finishMailDelivery(void* context) {
+    const bool complete=mailDelivery.complete();
+    const bool active=mailDelivery.draftOpen && at<unsigned>(context,0xa00)==2;
+    const unsigned mode=mailDelivery.mode,option=mailDelivery.option;
+    if (active && !complete) {
+        // Keep the exact wide draft, including mixed Korean text, in
+        // the live original edit controls; never reopen a closed draft.
+        for (unsigned index=0;index<2;++index) {
+            void* widget=at<void*>(context,index?0x30:0x2c);
+            if (widget) reinterpret_cast<void(__thiscall*)(void*,void*,const wchar_t*)>(0x505000)(
+                at<void*>(context,0x24),widget,(index?mailDelivery.body:mailDelivery.title).c_str());
+        }
+    }
+    mailDraftEnabled(context,true);
+    if (complete) {
+        if (mailDelivery.repeated()) inputNotice(mailRepeatedNotice); // Nothing was sent: do not look like a delivery.
+        mailDelivery.settle();
+    }
+    else {
+        try { const auto notice=mailDelivery.notice();if (!notice.empty()) inputNotice(notice.c_str()); }
+        catch (...) { inputNotice(mailRequestNotice); }
+        mailDelivery.stop();
+    }
+    if (complete && active)
+        reinterpret_cast<void(__thiscall*)(void*,unsigned,unsigned)>(0x53a670)(context,mode,option);
+}
 static void __fastcall mailEditorTick(void* context,void*,void* input) {
     void* previous=mailEditorContext;mailEditorContext=context;
     struct RestoreContext {void* previous;~RestoreContext(){mailEditorContext=previous;}} restore={previous};
     void* world=*reinterpret_cast<void**>(0x7ccffc);
-    if (mailDelivery.pending && (mailDelivery.world!=world || !world || !at<void*>(world,8) ||
-        reinterpret_cast<unsigned(__thiscall*)(void*)>(0x4b5b80)(at<void*>(world,8))!=mailDelivery.sender)) {
+    if (mailDelivery.world && (mailDelivery.world!=world || mailCharacter(world)!=mailDelivery.sender)) {
         // An unknown outcome is never automatically retransmitted after logout.
-        if (mailDelivery.context==context) mailDraftEnabled(context,true);
+        if (mailDelivery.pending && mailDelivery.context==context) mailDraftEnabled(context,true);
         mailDelivery.reset();
     }
-    if (mailDelivery.pending && mailDelivery.context==context) {
-        if (at<unsigned>(context,0xa00)!=2) mailDelivery.draftOpen=false;
-        if (mailDelivery.response) {
-            const bool accepted=mailDelivery.response==1;
-            const bool active=mailDelivery.draftOpen && at<unsigned>(context,0xa00)==2;
-            const unsigned mode=mailDelivery.mode,option=mailDelivery.option;
-            if (active && !accepted) {
-                // Keep the exact wide draft, including mixed Korean text, in
-                // the live original edit controls; never reopen a closed draft.
-                for (unsigned index=0;index<2;++index) {
-                    void* widget=at<void*>(context,index?0x30:0x2c);
-                    if (widget) reinterpret_cast<void(__thiscall*)(void*,void*,const wchar_t*)>(0x505000)(
-                        at<void*>(context,0x24),widget,(index?mailDelivery.body:mailDelivery.title).c_str());
-                }
-            }
-            mailDraftEnabled(context,true);mailDelivery.reset();
-            if (accepted && active)
-                reinterpret_cast<void(__thiscall*)(void*,unsigned,unsigned)>(0x53a670)(context,mode,option);
-        } else if (mailDelivery.draftOpen) mailDraftEnabled(context,false);
+    if (mailDelivery.pending && mailDelivery.context!=context) {
+        mailDelivery.stop();inputNotice(mailClosedNotice); // The old window is gone: do not touch it.
     }
-    const unsigned owner=world && at<void*>(world,8) ?
-        reinterpret_cast<unsigned(__thiscall*)(void*)>(0x4b5b80)(at<void*>(world,8)) : 0;
+    if (mailDelivery.pending) {
+        if (at<unsigned>(context,0xa00)!=2) mailDelivery.draftOpen=false;
+        mailDelivery.expire(GetTickCount());
+        if (mailDelivery.finished()) finishMailDelivery(context);
+        else {
+            if (mailDelivery.draftOpen) mailDraftEnabled(context,false);
+            sendNextMail();
+        }
+    }
+    const unsigned owner=mailCharacter(world);
     if(mailRefresh.take(world,owner,mailRefreshView(context,world,owner)))
         // Force the original same-mode refresh, including its native queries,
         // row allocation and normal completion. Never reset an active draft.
@@ -207,6 +297,13 @@ struct MailSendFrame {
 };
 static thread_local MailSendFrame* mailSendFrame=nullptr;
 static thread_local bool mailSendRejected=false;
+static thread_local unsigned mailSendCalls=0;
+static thread_local const wchar_t* mailSendNotice=nullptr;
+static BYTE rejectMailInput(const wchar_t* notice) {
+    mailSendRejected=true;
+    if (!mailSendNotice) mailSendNotice=notice;
+    return 0;
+}
 static void __cdecl mailTitlePool(void* pool,const char* text,int count) {
     if (mailSendFrame)
         reinterpret_cast<void(__cdecl*)(void*,const wchar_t*,int)>(0x4ea8b0)(pool,mailSendFrame->title.c_str(),count);
@@ -220,16 +317,27 @@ static void __cdecl mailBodyPool(void* pool,const char* text,int count) {
 static BYTE __cdecl sendMailInput(unsigned sender,unsigned recipient,const char* const* title,const char* const* body) {
     // The native callers ignore the return value. Keep a rejected draft open
     // at their two subsequent mode-change calls instead of silently truncating.
-    if (mailSendRejected || mailDelivery.pending) return 0;
+    ++mailSendCalls;
+    if (mailSendRejected) return rejectMailInput(mailRequestNotice);
     std::wstring wideTitle,wideBody;
     try {
-        if (!sender || sender>0x7fefffff || !recipient || recipient>0x7fefffff || !mailEditorContext || !title || !body ||
-            !logh::mailInputText(*title,logh::mailTitleUnits,wideTitle) ||
-            !logh::mailInputText(*body,logh::mailBodyUnits,wideBody)) { mailSendRejected=true;return 0; }
-        unsigned high=0,low=0;
-        if (!mailRequestNonce(high,low) || !mailDelivery.begin(mailEditorContext,
-            *reinterpret_cast<void**>(0x7ccffc),sender,recipient,high,low,wideTitle,wideBody)) {mailSendRejected=true;return 0;}
-    } catch (...) { mailSendRejected=true;return 0; }
+        if (!sender || sender>0x7fefffff || !recipient || recipient>0x7fefffff || !mailEditorContext)
+            return rejectMailInput(mailRecipientNotice);
+        void* world=*reinterpret_cast<void**>(0x7ccffc);
+        if (!title || !body || !logh::mailInputText(*title,logh::mailTitleUnits,wideTitle))
+            return rejectMailInput(mailTextNotice);
+        // A restored draft sends its remembered body, whatever line breaks the CD has added to it since.
+        if (!logh::mailInputText(*body,logh::mailBodyUnits,wideBody) && (!logh::inputFragment(*body,wideBody) ||
+            !mailDelivery.same(world,sender,wideTitle,wideBody))) return rejectMailInput(mailTextNotice);
+        if (mailDelivery.pending && !mailDelivery.collecting) return rejectMailInput(mailRequestNotice);
+        // Sending starts at the next tick, when everyone of this press is known. A person who does not fit leaves the
+        // press incomplete, so the draft stays open.
+        if (mailDelivery.add(mailEditorContext,world,sender,recipient,wideTitle,wideBody)) return 1;
+        return mailDelivery.pending ? 0 : rejectMailInput(mailRequestNotice);
+    } catch (...) { return rejectMailInput(mailRequestNotice); }
+}
+static BYTE sendMailRecord(unsigned sender,unsigned recipient,const char* const* title,const char* const* body,
+    const std::wstring& wideTitle,const std::wstring& wideBody) {
     MailSendFrame frame={wideTitle,wideBody,mailSendFrame};
     struct RestoreFrame {
         MailSendFrame* previous;
@@ -242,8 +350,17 @@ static BYTE __cdecl sendMailInput(unsigned sender,unsigned recipient,const char*
         sender,recipient,title,body);
 }
 static void __fastcall finishMailInput(void* context,void*,unsigned mode,unsigned option) {
-    if (mailSendRejected) { mailSendRejected=false;return; }
-    if (mailDelivery.pending && mailDelivery.context==context) {
+    const unsigned calls=mailSendCalls;const wchar_t* notice=mailSendNotice;
+    mailSendCalls=0;mailSendNotice=nullptr;
+    if (mailSendRejected || !calls) {
+        // No call at all: the chosen office has no holder but oneself, or no recipient was chosen. The CD would
+        // close the editor here as if the mail had been sent.
+        mailSendRejected=false;mailDelivery.cancel();
+        inputNotice(calls ? (notice ? notice : mailRequestNotice) : mailRecipientNotice);
+        return;
+    }
+    if (mailDelivery.collecting && mailDelivery.context==context) {
+        mailDelivery.collecting=false;
         mailDelivery.mode=mode;mailDelivery.option=option;
         mailDraftEnabled(context,false);return;
     }
@@ -271,7 +388,8 @@ static BYTE __stdcall mailLineLeadByte(const char* text) {
 static BYTE __cdecl messengerInputPool(void* pool,const char* text,int count) {
     try {
         std::wstring wide;
-        if (count!=-1 || !logh::mailInputText(text,logh::mailBodyUnits,wide)) return 0;
+        if (count!=-1 || !logh::mailInputText(text,logh::mailBodyUnits,wide)) {inputNotice(messengerTextNotice);return 0;}
+        messengerDraft.sent(*reinterpret_cast<void**>(0x7ccffc),wide);
         reinterpret_cast<void(__cdecl*)(void*,const wchar_t*,int)>(0x4ea8b0)(pool,wide.c_str(),count);
         return 1;
     } catch (...) { return 0; }
@@ -374,7 +492,8 @@ static const MailTextPatch mailTextPatches[]={
     {0x545503,5,{0x8b,0x08,0x83,0xf9,0xff},MAIL_TARGET(messengerCallSlotBridge),false},
     {0x53bc20,5,{0xe8,0xcb,0xf0,0xfa,0xff},MAIL_TARGET(displayNameCString),true},
     {0x4fd32f,5,{0xe8,0xac,0xc9,0x03,0},MAIL_TARGET(mailEditorTick),true},
-    {0x4b4c93,5,{0xe8,0x08,0x2c,0,0},MAIL_TARGET(mailNativeSend),true}
+    {0x4b4c93,5,{0xe8,0x08,0x2c,0,0},MAIL_TARGET(mailNativeSend),true},
+    {0x4fd368,5,{0xe8,0x03,0x62,0x04,0},MAIL_TARGET(messengerTick),true}
 };
 #undef MAIL_TARGET
 static bool installMailInput() {

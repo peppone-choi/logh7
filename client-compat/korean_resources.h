@@ -64,27 +64,28 @@ static void* __fastcall appendKoreanCString(void* string,void*,const char* text)
 }
 // U-27: runtime Hangul (a server-sent name) narrowed through ACP 949 and decoded as CP932 turns into
 // half-width kana. Narrow it into the catalogue's private CP932 form instead; the CD's Japanese decode and
-// restoreKoreanGlyphs then return the same Hangul. Text with a glyph outside the catalogue keeps the native path.
+// restoreKoreanGlyphs then return the same Hangul. A name that form cannot hold (no glyph slot left, a letter outside
+// CP932) goes through the escaped UTF-16 form of display_text.h. Japanese names without Hangul take the same CP932 path.
 static thread_local std::string koreanRuntimeNarrow;
 static const char* koreanRuntimeText(const wchar_t* text) {
-    return logh::hasHangul(text) && logh::encodeKoreanResource(text,koreanRuntimeNarrow) ? koreanRuntimeNarrow.c_str() : nullptr;
+    return logh::narrowRuntimeName(text,koreanRuntimeNarrow) ? koreanRuntimeNarrow.c_str() : nullptr;
 }
 static void* __fastcall constructKoreanWideCString(void* string,void*,const wchar_t* text) {
-    if (const char* narrow=koreanRuntimeText(text)) return reinterpret_cast<void*(__thiscall*)(void*,const char*)>(koreanConstructTrampoline+0)
-        (string,narrow);
     const auto row=logh::koreanWideResource(text);
     // Preserve our resource-only CP932 representation through ANSI CString.
     // The original wide overload narrows through ACP and would lose Hangul.
     if (row) return reinterpret_cast<void*(__thiscall*)(void*,const char*)>(koreanConstructTrampoline+0)
         (string,row->narrow);
+    if (const char* narrow=koreanRuntimeText(text)) return reinterpret_cast<void*(__thiscall*)(void*,const char*)>(koreanConstructTrampoline+0)
+        (string,narrow);
     return reinterpret_cast<void*(__thiscall*)(void*,const wchar_t*)>(koreanWideConstructTrampoline+0)(string,text);
 }
 static void* __fastcall assignKoreanWideCString(void* string,void*,const wchar_t* text) {
-    if (const char* narrow=koreanRuntimeText(text)) return reinterpret_cast<void*(__thiscall*)(void*,const char*)>(koreanAssignTrampoline+0)
-        (string,narrow);
     const auto row=logh::koreanWideResource(text);
     if (row) return reinterpret_cast<void*(__thiscall*)(void*,const char*)>(koreanAssignTrampoline+0)
         (string,row->narrow);
+    if (const char* narrow=koreanRuntimeText(text)) return reinterpret_cast<void*(__thiscall*)(void*,const char*)>(koreanAssignTrampoline+0)
+        (string,narrow);
     return reinterpret_cast<void*(__thiscall*)(void*,const wchar_t*)>(koreanWideAssignTrampoline+0)(string,text);
 }
 static void __cdecl setKoreanWidePool(void* pool,const wchar_t* text,int count) {
