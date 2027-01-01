@@ -228,7 +228,8 @@ class CountryNavigationRoutingTest {
         }
         assertNull(apply(docked,PlaceMove.Dock(0,5),revolted).rejection)
         // Leaving is all that opens: the rebels' base still refuses docking and its guarded rooms.
-        assertEquals(NavigationRejection.ACCESS,apply(pilot,PlaceMove.Dock(1049,4),revolted).rejection)
+        assertEquals(NavigationRejection.TACTICAL,apply(pilot,PlaceMove.Dock(1049,4),revolted).rejection,
+            "anyone beside the rebels' base is already in battle")
         for(room in facilities.flatMap {it.spots}.filter {it.access==SpotAccess.GUARDED})
             assertEquals(NavigationRejection.ACCESS,apply(docked,PlaceMove.Spot(room.id,0),revolted).rejection)
 
