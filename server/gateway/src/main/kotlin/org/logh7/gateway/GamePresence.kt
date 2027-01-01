@@ -192,7 +192,7 @@ class GamePresence(private val npcDialogue:NpcCombatDialogue?=null,
             val packets=mutableListOf(world.conditions(listOf(event.base),stocks),world.places(listOf(event.base), stocks, event.seconds))
             if(cards!=previous.offices || player.returnBase!=previous.player.returnBase || player.baseId!=previous.player.baseId) {
                 packets+=BootstrapMessages.changedCharacter(member.character,player.pcp,player.mcp,player.spotId,
-                    player.spotOwner,player.returnBase,cards,politicianCardForWire(member.character,player))
+                    player.spotOwner,player.returnBase,cards,politicianCardForWire(member.character,player),own=true)
             }
             val expelled=previous.player.baseId==event.base && player.grid==event.grid &&
                 player.cpPaused && player.baseId==0 && event.expelled.values.any {it.characterId==player.characterId}
@@ -682,7 +682,7 @@ class GamePresence(private val npcDialogue:NpcCombatDialogue?=null,
                     // U-24: the sinking also lowered ability experience/values; refresh the victim's status panel.
                     val changed=snapshot?.let {s->WorldCharacters.view(viewer.character,s)}?.let {c->
                         BootstrapMessages.changedCharacter(c,departed.pcp,departed.mcp,departed.spotId,departed.spotOwner,
-                            departed.returnBase,viewer.offices,politicianCardForWire(c,departed))}
+                            departed.returnBase,viewer.offices,politicianCardForWire(c,departed),own=true)}
                     send(viewer,listOfNotNull(org.logh7.protocol.TacticsMessages.notify(impact.hit.grid,false),changed))
                 } else {
                     val location=if(snapshot==null)viewer.player else current ?: return@forEach
@@ -965,7 +965,7 @@ class GamePresence(private val npcDialogue:NpcCombatDialogue?=null,
             listOf(org.logh7.protocol.TacticsMessages.notify(previous.player.grid,false)) else emptyList()
         send(member,exit+listOf(BootstrapMessages.changedCharacter(character,departed.pcp,departed.mcp,departed.spotId,
             departed.spotOwner,departed.returnBase,offices,
-            politicianCardForWire(character,departed)),ownUnit(member)))
+            politicianCardForWire(character,departed),own=true),ownUnit(member)))
         // During tactical exit the exchange suppresses strategy cache rebuilds, not the return itself.
         if(updated.refresh.isNotEmpty())send(member,updated.refresh)
     }
@@ -976,7 +976,7 @@ class GamePresence(private val npcDialogue:NpcCombatDialogue?=null,
         val updated=update(member,seconds)
         send(member,listOf(BootstrapMessages.changedCharacter(character,player.pcp,player.mcp,player.spotId,
             player.spotOwner,player.returnBase,offices,
-            politicianCardForWire(character,player)),ownUnit(member))+updated.refresh)
+            politicianCardForWire(character,player),own=true),ownUnit(member))+updated.refresh)
     }
     @Synchronized fun refreshOffices(characterId: Int,generation: Long,offices: List<BootstrapMessages.OfficeCard>,seconds: Long,outfit: Int?=null) {
         val previous=members.values.singleOrNull { it.character.id.toInt()==characterId && it.player.generation==generation } ?: return
@@ -985,7 +985,7 @@ class GamePresence(private val npcDialogue:NpcCombatDialogue?=null,
         val updated=update(next,seconds)
         send(next,listOf(BootstrapMessages.changedCharacter(next.character,player.pcp,player.mcp,player.spotId,
             player.spotOwner,player.returnBase,offices,
-            politicianCardForWire(next.character,player)))+
+            politicianCardForWire(next.character,player),own=true))+
             (if(next.outfit!=previous.outfit) listOf(BootstrapMessages.unit(next.character.copy(shipKind=player.hull?.kind ?: next.character.shipKind),player.grid,player.cruise,
                 player.baseId,player.mode,next.outfit,player.supplies,if(player.hull?.hp?.let {it<100}==true)1 else 0)) else emptyList())+updated.refresh)
     }

@@ -26,6 +26,23 @@ class CharacterCreationTest {
             assertEquals(if (power == 2) 0 else 89, prepared.shipKind)
         }
     }
+    @Test fun aCharacterRegisteredDuringTheSessionAgesFromItsRegistration() {
+        val year = 12L * 30 * 86_400
+        var elapsed = 2 * year + year / 2
+        val file = directory.resolve("late.properties")
+        val service = CharacterCreation(file, elapsedGameSeconds = { elapsed })
+        val reserved = decoded(service.accept("pilot", request))
+        val prepared = decoded(service.accept("pilot", reserved.copy(category = 1, age = 18, birthMonth = 1, birthDay = 1, face = 1_000_001)))
+        val allocated = decoded(service.accept("pilot", prepared.copy(category = 2)))
+        val named = decoded(service.accept("pilot", allocated.copy(category = 3, shipName = "Ship")))
+        val finished = decoded(service.accept("pilot", named.copy(category = 4)))
+        assertEquals(18, finished.age)
+        val stored = CharacterCreation(file).character("pilot")!!
+        assertEquals(18, CharacterCarryOver.ageAtEnd(stored.age, elapsed))
+        elapsed = 3 * year
+        assertEquals(19, CharacterCarryOver.ageAtEnd(stored.age, elapsed))
+        assertEquals(finished, decoded(service.accept("pilot", finished)), "a repeated completion is answered again")
+    }
     @Test fun grantPolicyRejectsUnknownCrossFactionEmptyAndDuplicateCandidates() {
         for (kinds in listOf(emptyList(), listOf(199), listOf(89), listOf(0, 0))) {
             assertFailsWith<IllegalArgumentException> {

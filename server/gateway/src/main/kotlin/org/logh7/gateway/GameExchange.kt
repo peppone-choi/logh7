@@ -480,9 +480,9 @@ class GameExchange(
         val offices=offices(character,player)
         val politicianCard=politicianCardForWire(character,player)
         return if (changed) BootstrapMessages.changedCharacter(character,player.pcp,player.mcp,player.spotId,
-            player.spotOwner,player.returnBase,offices,politicianCard)
+            player.spotOwner,player.returnBase,offices,politicianCard,own=true)
         else BootstrapMessages.character(character,player.pcp,player.mcp,player.spotId,player.spotOwner,
-            player.returnBase,offices,politicianCard)
+            player.returnBase,offices,politicianCard,own=true)
     }
     /** Restore the accepted job, without submitting or charging it a second time. */
     private fun pendingNavigation(player: org.logh7.engine.Navigator): List<ByteArray> {
@@ -1924,7 +1924,7 @@ class GameExchange(
                             ChatMessages.invalidCommand(opcode,"[인물 조회] 소속이 다르거나 없는 인물은 상세 정보를 볼 수 없습니다.")
                         else {
                             val country=WorldCharacters.friendlyCountry(viewer,subject)
-                            BootstrapMessages.character(target,0,0,
+                            BootstrapMessages.character(target,0,0,own=target.id==actor.id,
                                 offices=country?.let {administration.offices(id,it.value,checkNotNull(generation))}.orEmpty())
                         }
                     }
@@ -3291,7 +3291,7 @@ class GameExchange(
                             return null
                         }
                         val messages = listOf(BootstrapMessages.characterId(character),
-                            BootstrapMessages.character(character), BootstrapMessages.unit(character),
+                            BootstrapMessages.character(character, own=true), BootstrapMessages.unit(character),
                             checkNotNull(BootstrapMessages.response(body)))
                         println("world initialized character=${character.id} power=${character.power}")
                         return handshake.stageAll(messages, clearHeader = 0)
@@ -3335,10 +3335,10 @@ class GameExchange(
                         SessionEndingReport.information(snapshot,current.profiles(),sessionId,sessionName,
                             admission?.generation ?: 1L))
                     else if(character!=null && snapshot?.result!=null && snapshot.session?.generation==admission?.generation)
-                        LobbyMessages.characters(character,SessionEndingReport.session(snapshot,characters.profiles()),
+                        LobbyMessages.characters(CharacterCarryOver.aged(character,snapshot,admission?.generation ?: 1L),SessionEndingReport.session(snapshot,characters.profiles()),
                             if(fame==null)org.logh7.protocol.SessionEndingMessages.Evaluation(0,0,0,0,0)
                             else fame.evaluation(snapshot,characters,identity.account))
-                    else LobbyMessages.characters(if(admission?.running==false)null else character,
+                    else LobbyMessages.characters(if(admission?.running==false)null else character?.let {CharacterCarryOver.aged(it,snapshot,admission?.generation ?: 1L)},
                         SessionEndingReport.information(snapshot,characters.profiles(),sessionId,sessionName,
                             admission?.generation ?: 1L))
                 }

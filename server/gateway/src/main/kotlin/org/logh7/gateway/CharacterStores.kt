@@ -53,7 +53,9 @@ class CharacterStores(private val file: Path?,sharedFame:FameLedger?=null,
         },
         countryEliminated = { country ->
             worldSnapshot()?.session?.let { it.generation == generation && country in it.eliminated } == true
-        })
+        },
+        displayedFame = fame::displayed,
+        elapsedGameSeconds = { worldSnapshot()?.session?.takeIf { it.generation == generation }?.elapsedGameSeconds ?: 0 })
     /** U-27 carry-over (W p.11): writes this generation's qualifying characters into the next generation's store. */
     @Synchronized fun carryOver(snapshot: WorldSnapshot, countries: CountryCatalog = CountryCatalogLoader.current()): List<String> {
         val generation = snapshot.session?.generation ?: return emptyList()

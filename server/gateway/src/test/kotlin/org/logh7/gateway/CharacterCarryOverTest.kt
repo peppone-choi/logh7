@@ -104,6 +104,19 @@ class CharacterCarryOverTest {
         assertNotNull(CharacterStores(file).get(1).character("veteran"),"the finished generation keeps its file")
     }
 
+    @Test fun theLobbyShowsThePresentAgeOnlyFromItsOwnGeneration() {
+        val year=12L*30*86_400
+        val session=SessionSimulation(SessionRules.load()).snapshot().copy(gameSeconds=2*year,elapsedGameSeconds=2*year)
+        val world=WorldSnapshot(0,0,session)
+        fun age(generation:Long):Int {
+            val bytes=LobbyMessages.characters(CharacterCarryOver.aged(character(10000,30),world,generation))
+            val information=LobbyMessages.sessions().size-8
+            return java.nio.ByteBuffer.wrap(bytes).getInt(7+information+3+4+6)
+        }
+        assertEquals(32*CharacterMessages.AGE_SECONDS_PER_YEAR,age(1))
+        assertEquals(30*CharacterMessages.AGE_SECONDS_PER_YEAR,age(2))
+    }
+
     @Test fun theCalendarEpochDoesNotAgeACharacterBeforeTheSessionHasRunAFullYear() {
         val veteran=character(10000,59)
         val stocks=PlanetStocks(1,0,emptyMap(),strategic=StrategicState(people=mapOf(

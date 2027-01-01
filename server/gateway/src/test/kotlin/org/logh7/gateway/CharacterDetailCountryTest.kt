@@ -57,6 +57,35 @@ class CharacterDetailCountryTest {
         }
     }
 
+    @Test fun strategicDetailCarriesAccountFameOnlyForTheOwnCharacter() {
+        val file=directory.resolve("characters.properties")
+        val characters=CharacterCreation(file)
+        assertTrue(characters.carry("load-000",profile(2)));assertTrue(characters.carry("load-001",profile(2,10001)))
+        java.nio.file.Files.writeString(file.resolveSibling("${file.fileName}.fame"),"load-000=11\nload-001=22\n")
+        val galaxy=Galaxy(listOf(GalaxySystem(3,2487,4,"Home",2)),emptyList(),Power.entries.associateWith {2487})
+        var savedPlayers=mapOf("load-000" to Navigator(1,10000,Power.EMPIRE,2487,1000,1000,1000),
+            "load-001" to Navigator(1,10001,Power.EMPIRE,2487,1000,1000,1000))
+        val store=object:NavigationStore {
+            override fun load()=savedPlayers
+            override fun save(players:Map<String,Navigator>) {savedPlayers=players}
+        }
+        LoadFixture(directory,2,LoadMetrics(),galaxy,ticking=false,navigationStore=store).use {fixture->
+            val client=fixture.join(fixture.account(0),false,false).client
+            client.send(SyntheticClient.opcode(0x0f00))
+            var own=-1
+            for(ignored in 0 until 100) {
+                val message=ByteBuffer.wrap(client.receive());val opcode=message.getShort(4).toInt()
+                if(opcode==0x0323 && message.getInt(6)==10000)own=message.getInt(20)
+                if(opcode==0x0f01)break
+            }
+            assertEquals(11,own)
+            for((id,fame) in listOf(10000 to 11,10001 to 0)) {
+                val detail=ByteBuffer.wrap(client.request(ByteBuffer.allocate(6).putShort(0x0322).putInt(id).array(),0x0323,"detail$id"))
+                assertEquals(id,detail.getInt(6));assertEquals(fame,detail.getInt(20))
+            }
+        }
+    }
+
     @Test fun encryptedStrategicDetailRefusesAPersonWhoChangedCountryWithoutClosingTheSession() {
         val characters=CharacterCreation(directory.resolve("characters.properties"))
         assertTrue(characters.carry("load-000",profile(2)))

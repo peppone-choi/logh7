@@ -44,6 +44,8 @@ class FameLedger private constructor(private val storage:Storage,private val wor
         override val entries get()=fame().entries
         override fun get(key:String):Int?=storage.read {it.getProperty(key)?.toInt()}
     }
+    /** The last read or saved total, without a file read or the bank lock: personnel records are built often. */
+    fun displayed(account:String):Int=storage.totals[account] ?: 0
     private fun points(snapshot:WorldSnapshot,profile:CharacterProfile):Pair<Long,Long> =
         points(checkNotNull(snapshot.planetStocks).strategic.people[profile.character.id.toInt()],
             profile.character.rank,profile.country in winners(checkNotNull(snapshot.result)))
@@ -99,9 +101,11 @@ class FameLedger private constructor(private val storage:Storage,private val wor
             val active=profiles[account]?.let {points(snapshot,it)}
             val fallen=retiredPoints[account].orEmpty()
             val (before,after)=active ?: fallen.last()
-            val gained=Math.toIntExact((active?.second ?: 0)/POINTS_PER_FAME+fallen.sumOf {it.second/POINTS_PER_FAME})
             val previousFame=properties.getProperty(account,"0").toInt()
-            val finalFame=Math.addExact(previousFame,gained)
+            // A full total stays at the limit; failing here would stop every account's settlement.
+            val gained=minOf((active?.second ?: 0)/POINTS_PER_FAME+fallen.sumOf {it.second/POINTS_PER_FAME},
+                (Int.MAX_VALUE-previousFame).toLong()).toInt()
+            val finalFame=previousFame+gained
             if(gained>0) {
                 added[account]=gained;properties.setProperty(account,finalFame.toString())
             }
@@ -126,7 +130,7 @@ class FameLedger private constructor(private val storage:Storage,private val wor
                     !name.startsWith('@')-> {
                         require(FileAccounts.validName(name)) {"Invalid legacy fame account"}
                         val amount=value.toInt();require(amount>=0)
-                        target.setProperty(name,Math.addExact(target.getProperty(name,"0").toInt(),amount).toString())
+                        target.setProperty(name,minOf(target.getProperty(name,"0").toLong()+amount,Int.MAX_VALUE.toLong()).toString())
                         target.setProperty("@legacy-total/$identity/$name",value)
                     }
                     name.startsWith("@settled/")-> {
@@ -155,6 +159,10 @@ class FameLedger private constructor(private val storage:Storage,private val wor
     private class Storage(private val file:Path?,private val singleWriter:Boolean=false,private val forceDirectory:Boolean=false):AutoCloseable {
         private var memory=Properties()
         private var closed=false
+        @Volatile var totals:Map<String,Int> = emptyMap();private set
+        private fun publish(p:Properties) {
+            totals=p.stringPropertyNames().filterNot {it.startsWith('@')}.associateWith {p.getProperty(it).toInt()}
+        }
         private var initialized=file?.let(Files::exists) ?: false
         private val channel:java.nio.channels.FileChannel?=if(!singleWriter)null else {
             val path=checkNotNull(file).toAbsolutePath();Files.createDirectories(path.parent)
@@ -174,11 +182,12 @@ class FameLedger private constructor(private val storage:Storage,private val wor
             values.stringPropertyNames().filterNot {it.startsWith('@')}.forEach {name->
                 require(FileAccounts.validName(name) && (values.getProperty(name).toIntOrNull() ?: -1)>=0) {"Invalid account fame total"}
             }
+            publish(values)
             return operation(values)
         }
         fun save(p:Properties) {
             if(singleWriter)p.setProperty("@format","LOGH7-ACCOUNT-FAME-1")
-            if(file==null){memory=p;return}
+            if(file==null){memory=p;publish(p);return}
             val parent=file.toAbsolutePath().parent;Files.createDirectories(parent)
             val temporary=Files.createTempFile(parent,"fame-",".tmp")
             try {
@@ -187,7 +196,7 @@ class FameLedger private constructor(private val storage:Storage,private val wor
                     p.store(writer,"LOGH7 account fame");writer.flush();output.force(true)
                 }
                 Files.move(temporary,file,StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING)
-                initialized=true
+                initialized=true;publish(p)
                 if(forceDirectory)java.nio.channels.FileChannel.open(parent,java.nio.file.StandardOpenOption.READ).use {it.force(true)}
             } finally {Files.deleteIfExists(temporary)}
         }

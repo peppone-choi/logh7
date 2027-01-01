@@ -223,7 +223,7 @@ class Gateway(private val captureDirectory: Path? = null, private val accounts: 
                     characters.character(account)?.takeIf {admission?.running!=false || snapshot?.result!=null}?.let {character->
                         val info=information(snapshot,characters.profiles())
                         val evaluation=if(snapshot?.result==null)null else characterStores.fame.evaluation(snapshot,characters,account)
-                        LobbyMessages.ChargedSession(character,info,evaluation)
+                        LobbyMessages.ChargedSession(CharacterCarryOver.aged(character,snapshot,admission?.generation ?: 1L),info,evaluation)
                     }
                 }
             },countries={request->if(!started || closed.get())null else lobbyCountries(request)},

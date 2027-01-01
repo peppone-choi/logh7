@@ -23,6 +23,14 @@ class WorldCharactersTest {
         assertTrue(WorldCharacters.identities(emptyMap(), world.copy(session = session.copy(generation = 2))).isEmpty())
     }
 
+    @Test fun onlyTheOwnerReadsTheAccountFameInTheRecord() {
+        val own=Navigator(1,10000,Power.EMPIRE,2488,100,100,1000)
+        fun fame(viewer:Navigator)=java.nio.ByteBuffer.wrap(WorldCharacters.record(character.copy(fame=37),own,viewer,emptyList())).getInt(20)
+        assertEquals(37,fame(own))
+        assertEquals(0,fame(own.copy(characterId=10001)))
+        assertEquals(0,fame(Navigator(1,10002,Power.ALLIANCE,2488,100,100,1000)))
+    }
+
     @Test fun observerAndReconnectViewsUseStrategicRankAndTotalMeritAlongsideSavedAi() {
         val galaxy=Galaxy(listOf(GalaxySystem(3,2488,4,"Home",2)),
             listOf(GalaxyBase(1000,2488,80,0,"Home",0,20f,86400,0,0f,2f)),Power.entries.associateWith {2488})

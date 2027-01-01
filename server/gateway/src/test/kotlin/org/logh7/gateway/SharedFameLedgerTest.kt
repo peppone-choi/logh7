@@ -82,6 +82,13 @@ class SharedFameLedgerTest {
             assertEquals(SessionEndingMessages.Evaluation(250,933,0,9,0),a.evaluation(snapshot,people,"winner"))
         }
     }
+    @Test fun legacyMigrationStopsAtTheFameLimit() {
+        val old=directory.resolve("full.fame");Files.writeString(old,"winner=${Int.MAX_VALUE}\n")
+        FameLedger.openShared(directory.resolve("common.fame"),false).use {root->
+            root.forWorld("alpha").importLegacy(old);root.forWorld("beta").importLegacy(old)
+            assertEquals(Int.MAX_VALUE,root.fame().getValue("winner"))
+        }
+    }
     @Test fun badMigrationCannotPartiallyGrantOrMarkAWorldAsImported() {
         val old=directory.resolve("broken.fame");Files.writeString(old,"winner=9\n@unknown=1\n")
         val file=directory.resolve("common.fame")

@@ -31,15 +31,17 @@ object BootstrapMessages {
 
     /** 0356 uses a raw flag followed by the same character wire record; 0323 is a query buffer only. */
     fun changedCharacter(character: CharacterMessages.Generate, pcp: Int, mcp: Int, spot: Int = 0, spotOwner: Int = 0,
-        returnBase: Int = 0, offices: List<OfficeCard> = emptyList(), politicianCard: Int? = null): ByteArray =
-        changedCharacter(character(character, pcp, mcp, spot, spotOwner, returnBase, offices, politicianCard))
+        returnBase: Int = 0, offices: List<OfficeCard> = emptyList(), politicianCard: Int? = null,
+        own: Boolean = false): ByteArray =
+        changedCharacter(character(character, pcp, mcp, spot, spotOwner, returnBase, offices, politicianCard, own))
     fun changedCharacter(record: ByteArray): ByteArray =
         LoginMessages.sessionMessage(0x0356, byteArrayOf(0) + record.copyOfRange(6, record.size))
 
-    /** 00417390: wire fields follow the reader, without its 724-byte object padding. */
+    /** 00417390: wire fields follow the reader, without its 724-byte object padding. Account fame is private:
+     * only a record sent to the character's own player ([own]) carries it. */
     fun character(character: CharacterMessages.Generate, pcp: Int = 100, mcp: Int = 100,
         spot: Int = 0, spotOwner: Int = 0, returnBase: Int = 0, offices: List<OfficeCard> = emptyList(),
-        politicianCard: Int? = null): ByteArray {
+        politicianCard: Int? = null, own: Boolean = false): ByteArray {
         require(returnBase in 0..65535)
         require(politicianCard==null || character.rank==1 &&
             (politicianCard==67 && character.power==2 || politicianCard==196 && character.power==3))
@@ -55,9 +57,10 @@ object BootstrapMessages {
         }
         out.putInt(character.id.toInt())
         u8(character.power); u8(0); u8(0); u8(character.gender)
-        out.putInt(Math.multiplyExact(character.age, CharacterMessages.AGE_SECONDS_PER_YEAR))
+        out.putInt(Math.multiplyExact(character.age, CharacterMessages.GAME_AGE_SECONDS_PER_YEAR))
         u8(character.birthMonth); u8(character.birthDay)
-        out.putInt(0).putShort(0) // fame, maximum special abilities
+        require(character.fame >= 0)
+        out.putInt(if (own) character.fame else 0).putShort(0) // 0054d167 prints the first as fame; maximum special abilities
         out.putInt(returnBase).putInt(spot).putInt(if (spot == 0) character.id.toInt() else spotOwner).putInt(unitId(character))
         string(character.shipName)
         repeat(3) { out.putInt(0) } // strategy and coup fields
