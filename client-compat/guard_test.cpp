@@ -2521,6 +2521,11 @@ static int runGuard(int argc, wchar_t** argv) {
     if (office.state!=OfficeLookup::unconfirmed) return 928; // No next page to ask: not unappointed.
     office.start(0);
     if (office.state!=OfficeLookup::ready || office.holder.id) return 929;
+    unsigned char heldCondition[0x180]={},takenCondition[0x180]={};
+    heldCondition[4]=takenCondition[4]=2;takenCondition[0x128]=35; // A tax change keeps the officers.
+    if (logh::planetOwnerChanged(heldCondition,takenCondition)) return 940;
+    takenCondition[4]=3;if (!logh::planetOwnerChanged(heldCondition,takenCondition)) return 941;
+    takenCondition[4]=2;takenCondition[5]=1;if (!logh::planetOwnerChanged(heldCondition,takenCondition)) return 942;
     logh::PlanetOfficeWire officeWire;
     if (officeWire.settle(54) || !officeWire.available(0)) return 930; // Nothing sent: not ours.
     officeWire.sent(54,1000);

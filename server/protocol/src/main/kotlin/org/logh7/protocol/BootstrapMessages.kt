@@ -31,10 +31,10 @@ object BootstrapMessages {
 
     /** 0356 uses a raw flag followed by the same character wire record; 0323 is a query buffer only. */
     fun changedCharacter(character: CharacterMessages.Generate, pcp: Int, mcp: Int, spot: Int = 0, spotOwner: Int = 0,
-        returnBase: Int = 0, offices: List<OfficeCard> = emptyList(), politicianCard: Int? = null): ByteArray {
-        val query = character(character, pcp, mcp, spot, spotOwner, returnBase, offices, politicianCard)
-        return LoginMessages.sessionMessage(0x0356, byteArrayOf(0) + query.copyOfRange(6, query.size))
-    }
+        returnBase: Int = 0, offices: List<OfficeCard> = emptyList(), politicianCard: Int? = null): ByteArray =
+        changedCharacter(character(character, pcp, mcp, spot, spotOwner, returnBase, offices, politicianCard))
+    fun changedCharacter(record: ByteArray): ByteArray =
+        LoginMessages.sessionMessage(0x0356, byteArrayOf(0) + record.copyOfRange(6, record.size))
 
     /** 00417390: wire fields follow the reader, without its 724-byte object padding. */
     fun character(character: CharacterMessages.Generate, pcp: Int = 100, mcp: Int = 100,

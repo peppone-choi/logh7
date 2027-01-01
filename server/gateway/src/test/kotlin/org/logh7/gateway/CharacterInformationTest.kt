@@ -32,6 +32,45 @@ class CharacterInformationTest {
         hub.remove("peer"); assertNull(hub.detail("viewer",10001))
         hub.remove("viewer"); assertNull(hub.detail("viewer",10000))
     }
+    @Test fun anInfiltratorsProfileShowsOnlyTheIdentityTheRoomSees() {
+        val hub=GamePresence()
+        val own=GamePresence.Member("viewer",character,
+            Navigator(1,10000,Power.EMPIRE,2487,1000,1000,1000,baseId=1049,mode=4,spotId=10490003),{})
+        val spy=own.copy(connection="spy",character=character.copy(id=10001,power=3,surname="Spy"),
+            player=own.player.copy(characterId=10001,country=Power.ALLIANCE.country,shipStyle=ShipStyleId.fromLegacy(Power.ALLIANCE)),
+            offices=listOf(BootstrapMessages.OfficeCard(190,2000)),outfit=133)
+        hub.update(own);hub.update(spy)
+        hub.disguise={id->if(id==10001)"Alias" to 2 else null}
+        val seen=assertNotNull(hub.detail("viewer",10001))
+        assertEquals(listOf("Alias","",2),listOf(seen.character.surname,seen.character.givenName,seen.character.power))
+        assertTrue(seen.offices.isEmpty());assertEquals(0,seen.outfit)
+        assertEquals(spy,hub.detail("spy",10001)) // One's own profile stays true.
+        hub.disguise={null}
+        assertEquals(spy,hub.detail("viewer",10001))
+    }
+    @Test fun aPersonOfAnotherCountryNeverReceivesPersonalStrategyValues() {
+        val hub=GamePresence();val foreign=mutableListOf<ByteArray>();val friendly=mutableListOf<ByteArray>()
+        val rich=character.copy(money=7000,merit=40,ai=List(6){1},experience=List(8){9})
+        val own=GamePresence.Member("self",rich,
+            Navigator(1,10000,Power.EMPIRE,2487,900,800,1000,baseId=1049,mode=4,spotId=10490003,returnBase=1049),{})
+        val enemy=GamePresence.Member("enemy",character.copy(id=10001,power=3),
+            own.player.copy(characterId=10001,country=Power.ALLIANCE.country,shipStyle=ShipStyleId.fromLegacy(Power.ALLIANCE)),{foreign+=it})
+        val ally=GamePresence.Member("ally",character.copy(id=10002),own.player.copy(characterId=10002),{friendly+=it})
+        hub.update(enemy);hub.update(ally);foreign.clear();friendly.clear()
+        hub.update(own)
+        fun record(messages:List<ByteArray>,code:Int)=messages.filter {opcode(it)==code && ByteBuffer.wrap(it).getInt(if(code==0x0356)7 else 6)==10000}
+        val public=BootstrapMessages.character(character.copy(merit=40),0,0,10490003)
+        assertContentEquals(public,record(foreign,0x0323).single())
+        assertContentEquals(BootstrapMessages.character(rich,900,800,10490003,0,1049),record(friendly,0x0323).single())
+        foreign.clear();friendly.clear()
+        // Spending CP is news only for the same country.
+        hub.update(own.copy(player=own.player.copy(mcp=640)))
+        assertTrue(record(foreign,0x0356).isEmpty())
+        assertContentEquals(BootstrapMessages.changedCharacter(rich,900,640,10490003,0,1049),record(friendly,0x0356).single())
+        foreign.clear()
+        hub.update(own.copy(character=rich.copy(merit=41),player=own.player.copy(mcp=640)))
+        assertContentEquals(BootstrapMessages.changedCharacter(character.copy(merit=41),0,0,10490003),record(foreign,0x0356).single())
+    }
     @Test fun originalPortraitRequiresTheSameLiveRoomEvenForFriendlyCharacters() {
         val hub=GamePresence()
         val own=GamePresence.Member("viewer",character,

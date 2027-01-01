@@ -44,6 +44,18 @@ class CardCountryViewTest {
         assertEquals(0,world.cardCharacters(190,stocks,{countries[it]},{error("no holder")})[8].toInt())
     }
 
+    @Test fun personalValuesStayWithTheHoldersActualCountry() {
+        val rich=person.copy(money=7000,experience=List(8) {9},ai=List(6) {1})
+        fun holders(viewer:CountryId?)=world.cardCharacters(54,stocks,{countries[it]},
+            {id->rich.copy(id=id.toLong(),power=display.getValue(id))},0,viewer)
+        fun expected(first:CharacterMessages.Generate,second:CharacterMessages.Generate)=CardCharacterMessages.response(54,listOf(
+            BootstrapMessages.character(first,0,0,offices=listOf(BootstrapMessages.OfficeCard(54,1050))),
+            BootstrapMessages.character(second.copy(id=10002),0,0,offices=listOf(BootstrapMessages.OfficeCard(54,1048)))))
+        assertContentEquals(expected(rich,person),holders(CountryId(42)))
+        assertContentEquals(expected(person,rich),holders(CountryId(2)))
+        for(outsider in listOf(null,CountryId(3)))assertContentEquals(expected(person,person),holders(outsider))
+    }
+
     @Test fun aHolderMustBelongToTheHoldingCountryNotMerelyShareItsDisplayCode() {
         // Actual country from the current profile: a mismatch is rejected even when the display code agrees.
         assertFails {world.cardCharacters(54,stocks,{

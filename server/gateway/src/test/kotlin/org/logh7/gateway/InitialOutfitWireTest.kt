@@ -51,6 +51,19 @@ class InitialOutfitWireTest {
                 assertTrue(supplies > 0)
             }
             assertContentEquals(first,client.request(request,0x032f,"outfitPartyAgain"))
+            // Outfit 133 is the other country's and base 2000 is no longer this outfit's: the same empty reply as a
+            // missing outfit, and the session goes on.
+            fun party(outfit:Int,base:Int,mode:Int) = ByteBuffer.allocate(11).putShort(0x032e).putInt(outfit).putInt(base).put(mode.toByte()).array()
+            for((outfit,base,mode) in listOf(Triple(133,0,0),Triple(1,2000,0),Triple(1,1049,1),Triple(133,0,2),Triple(999999,0,0))) {
+                val empty = client.request(party(outfit,base,mode),0x032f,"closedOutfit")
+                assertContentEquals(org.logh7.protocol.LoginMessages.sessionMessage(0x032f,org.logh7.protocol.OutfitPartyMessages.party(
+                    org.logh7.protocol.OutfitPartyMessages.Query(outfit,base,mode),2,0,0,emptyList(),emptyList(),0,0)),empty,"$outfit/$base/$mode")
+                if(mode==2)assertEquals(0,client.expect(0x0331)[6].toInt())
+            }
+            val foreignShip = stocks.outfits.getValue(133).activeShips!!.values.first().id
+            for((unit,base) in listOf(foreignShip to 0,ids.first() to 2000))
+                assertEquals(0,client.request(ByteBuffer.allocate(10).putShort(0x0330).putInt(unit).putInt(base).array(),0x0331,"closedUnit")[6].toInt())
+            assertContentEquals(first,client.request(request,0x032f,"outfitPartyAfterRefusals"))
             assertEquals(stocks,fixture.engine.snapshot().planetStocks)
             val world = WorldBootstrap(galaxy)
             assertFails { world.outfitParty(org.logh7.protocol.OutfitPartyMessages.Query(1,2000,0),2,stocks) }

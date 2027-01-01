@@ -154,14 +154,16 @@ class WorldBootstrap(val galaxy: Galaxy,
      * (034e/034f, e.g. a planet's governor on its detail page) carries only the card, so it lists the holders
      * of every registered country whose office family uses that card; each holding keeps its own target seat.
      * A country missing from the catalogue contributes nothing. [countryOf] gives a holder's actual country
-     * (current profile), which must be the holding country; the record keeps the card family's code. */
+     * (current profile), which must be the holding country; the record keeps the card family's code.
+     * Personal values are included only for holders of the [viewer]'s actual country. */
     fun cardCharacters(card: Int, stocks: org.logh7.engine.PlanetStocks,
         characterById: (Int) -> org.logh7.protocol.CharacterMessages.Generate?): ByteArray =
         // Compatibility for callers with original-country records only; additional countries need explicit identity.
         cardCharacters(card,stocks,{id->characterById(id)?.power?.takeIf {it in 2..3}?.let {org.logh7.engine.CountryId(it)}},characterById)
     fun cardCharacters(card: Int, stocks: org.logh7.engine.PlanetStocks,
         countryOf: (Int) -> org.logh7.engine.CountryId?,
-        characterById: (Int) -> org.logh7.protocol.CharacterMessages.Generate?, page:Int?=null): ByteArray {
+        characterById: (Int) -> org.logh7.protocol.CharacterMessages.Generate?, page:Int?=null,
+        viewer: org.logh7.engine.CountryId?=null): ByteArray {
         require(page==null || page in 0..127)
         val role=org.logh7.engine.OrganizationOffices.of(card)
         require(role!=null || org.logh7.protocol.OfficeCardKinds.isPeerage(card) || org.logh7.protocol.OfficeCardKinds.isFief(card))
@@ -193,9 +195,28 @@ class WorldBootstrap(val galaxy: Galaxy,
                 require(character.power==checkNotNull(role).power) { "Character faction differs from appointment" }
                 require(countryOf(id)==country) { "Character country differs from appointment" }
             }
-            BootstrapMessages.character(character,0,0,offices=offices.sortedBy { it.target })
+            BootstrapMessages.character(if(viewer!=null && countryOf(id)==viewer)character else WorldCharacters.publicRecord(character),
+                0,0,offices=offices.sortedBy { it.target })
         }
         return org.logh7.protocol.CardCharacterMessages.response(card,records)
+    }
+    /** Whether the viewer may still read this outfit page. A missing outfit has its own empty reply. */
+    fun outfitReadable(query:OutfitPartyMessages.Query,countryId:Int,stocks:org.logh7.engine.PlanetStocks,editor:Int=0):Boolean {
+        val outfit=stocks.outfits[query.outfit] ?: return true
+        val country=org.logh7.engine.CountryId(countryId)
+        if(outfit.country!=country)return false
+        val position=outfit.positionIn(galaxy)
+        if(query.mode==0)return query.base==0 || query.base==position.baseId
+        if(query.mode!=1)return true
+        val owner=stocks.bases.getValue(outfit.baseId)
+        if(editor<=0 || !owner.belongsTo(country) || owner.camp!=0)return false
+        // The native allocation editor (00585150) sends the selected depot base, not 0.
+        return outfit.commanderId==editor && query.base==outfit.baseId && position.baseId==outfit.baseId ||
+            (query.base==0 || query.base==outfit.baseId) && logisticsOffices.permits(stocks,editor,country,outfit.kind)
+    }
+    fun outfitUnitReadable(id:Int,countryId:Int,stocks:org.logh7.engine.PlanetStocks,base:Int=0):Boolean {
+        val outfit=stocks.outfits.values.singleOrNull {owner->owner.activeShips?.values?.any {it.id==id}==true} ?: return true
+        return outfit.country.value==countryId && (base==0 || base==outfit.positionIn(galaxy).baseId)
     }
     fun outfitParty(query: OutfitPartyMessages.Query, countryId:Int, stocks: org.logh7.engine.PlanetStocks,
         editor: Int = 0, characterById: (Int) -> org.logh7.protocol.CharacterMessages.Generate? = { null }): ByteArray {
@@ -205,16 +226,7 @@ class WorldBootstrap(val galaxy: Galaxy,
         val outfit = stocks.outfits[query.outfit] ?: return LoginMessages.sessionMessage(0x032f,
             OutfitPartyMessages.party(query,display,0,0,emptyList(),emptyList(),0,0))
         val position = outfit.positionIn(galaxy)
-        require(outfit.country == country && (query.base == 0 || query.base == if(query.mode==1)outfit.baseId else position.baseId)) { "Outfit identity mismatch" }
-        val owner=stocks.bases.getValue(outfit.baseId)
-        val allocator=editor>0 && logisticsOffices.permits(stocks,editor,country,outfit.kind) &&
-            owner.belongsTo(country) && owner.camp==0
-        require(query.mode == 0 || owner.belongsTo(country) && owner.camp == 0 && editor > 0 &&
-            // The native allocation editor (00585150) sends the selected depot base, not 0.
-            (outfit.commanderId == editor && query.base == outfit.baseId && position.baseId == outfit.baseId ||
-                allocator && (query.base == 0 || query.base == outfit.baseId))) {
-            "Only the stationed commander or authorized allocator may open the editor"
-        }
+        require(outfitReadable(query,countryId,stocks,editor)) { "Outfit page access denied" }
         val members = outfit.members().map {id ->
             val commander = checkNotNull(characterById(id)) { "Outfit member is missing" }
             require(commander.id == id.toLong() && commander.power == display) { "Outfit member identity mismatch" }
@@ -243,7 +255,7 @@ class WorldBootstrap(val galaxy: Galaxy,
         val outfit=stocks.outfits[query.outfit] ?: return listOf(LoginMessages.sessionMessage(0x032f,
             OutfitPartyMessages.party(query,power,0,0,emptyList(),emptyList(),0,0)),
             LoginMessages.sessionMessage(0x0331,OutfitPartyMessages.units(emptyList())))
-        require(outfit.country==country) {"Ground location access denied"}
+        require(outfitReadable(query,countryId,stocks)) {"Ground location access denied"}
         val position=outfit.positionIn(galaxy)
         val rows=outfit.activeGround?.values.orEmpty().filter {it.id>query.base}.sortedBy {it.id}.take(70).map {u->
             val grid=if(u.base>0)galaxy.bases.single {it.id==u.base}.grid else position.grid
@@ -318,7 +330,7 @@ class WorldBootstrap(val galaxy: Galaxy,
         val outfit = stocks.outfits.values.singleOrNull { owner -> owner.activeShips?.values?.any { it.id == id } == true }
         val units = if (outfit == null) emptyList() else {
             val position = outfit.positionIn(galaxy)
-            require(outfit.country == country && (base == 0 || base == position.baseId)) { "Outfit unit access denied" }
+            require(outfitUnitReadable(id,countryId,stocks,base)) { "Outfit unit access denied" }
             val unit = outfit.activeShips!!.values.single { it.id == id }
             val posture = unit.posture?.takeIf { position.baseId == 0 && it.grid == position.grid }
             listOf(OutfitPartyMessages.UnitInformation(id,unit.stack.kind,position.grid,outfit.id,posture?.base ?: position.baseId,
