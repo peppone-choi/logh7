@@ -35,6 +35,7 @@ internal data class SessionRuntimeConfiguration(val id:Int,val name:String,val e
                 ?: file.parent.resolve("account-fame.properties"))
             require(!Files.exists(fameFile) || Files.isRegularFile(fameFile)) {"Account fame must be a file"}
             val roots=mutableListOf<Path>();val ports=hashSetOf<Int>()
+            base["LOGH7_REGISTRATION_PORT"]?.toIntOrNull()?.let(ports::add)
             val result=ids.map {id->
                 fun required(field:String)=values.getProperty("session.$id.$field")?.trim()?.takeIf {it.isNotEmpty()}
                     ?: error("Missing session.$id.$field")

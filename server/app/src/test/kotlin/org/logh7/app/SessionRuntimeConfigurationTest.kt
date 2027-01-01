@@ -39,6 +39,12 @@ class SessionRuntimeConfigurationTest {
             assertFalse(Files.exists(directory.resolve("alpha")))
         }
     }
+    @Test fun `player registration cannot share a session port`() {
+        val base=environment(entries())
+        assertEquals(2,SessionRuntimeConfiguration.load(base.overlay(mapOf("LOGH7_REGISTRATION_PORT" to "48220"))).size)
+        assertFailsWith<IllegalArgumentException> {
+            SessionRuntimeConfiguration.load(base.overlay(mapOf("LOGH7_REGISTRATION_PORT" to "48211")))}
+    }
     @Test fun `shared input files cannot be overwritten by generated state paths`() {
         val base=environment(entries()).overlay(mapOf("LOGH7_ACCOUNTS_FILE" to directory.resolve("beta/characters.properties").toString()))
         assertFailsWith<IllegalArgumentException> {SessionRuntimeConfiguration.load(base)}

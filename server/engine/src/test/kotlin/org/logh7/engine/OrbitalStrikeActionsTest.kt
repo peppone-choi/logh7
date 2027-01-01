@@ -202,6 +202,22 @@ class OrbitalStrikeActionsTest {
             it.strength==1000-OrbitalStrikeActions.DAMAGE
         })
     }
+    @Test fun occupationOrALandingAfterTheQuoteSpendsNothingAndKeepsTheGarrison() {
+        val s=stocks();val p=player(10f)
+        val quote=act(p,s,phase=OrbitalStrikeActions.QUOTE_PHASE)
+        assertNull(quote.rejection)
+        val occupied=s.copy(bases=s.bases+(1000 to s.bases.getValue(1000).copy(owner=Allegiance.fromLegacy(2))))
+        val troops=ActiveGroundUnits(listOf(ActiveGroundUnit(3,UnitStack(0),base=1000)))
+        val landed=s.copy(outfits=s.outfits+(2 to OutfitStock(2,2,OutfitKind.GROUND,1000,102,
+            units=UnitInventory(troops=troops.quantities()),activeGround=troops)),
+            warehouses=s.warehouses+(102 to OutfitWarehouse(102,2,OutfitKind.GROUND,1000)),nextShipId=4)
+        for((current,reason) in listOf(occupied to SocialRejection.TARGET,landed to SocialRejection.COOLDOWN)) {
+            val result=act(p,current,base=quote.found,attackers=quote.outcome,supplies=OrbitalStrikeActions.SUPPLIES)
+            assertEquals(reason,result.rejection);assertFalse(result.changed)
+            assertSame(current,result.stocks);assertSame(p,result.player)
+        }
+    }
+
     @Test fun aGarrisonSavedOnlyAsQuantitiesGetsIdentitiesAndIsDamaged() {
         val legacy=OutfitStock(3,3,OutfitKind.GROUND,1000,101,units=UnitInventory(troops=mapOf(UnitStack(4) to 2)))
         val s=stocks().let {it.copy(outfits=it.outfits-1+(3 to legacy))}

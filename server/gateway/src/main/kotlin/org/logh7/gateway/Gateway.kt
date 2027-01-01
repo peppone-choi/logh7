@@ -204,9 +204,11 @@ class Gateway(private val captureDirectory: Path? = null, private val accounts: 
                 when {
                     !started || closed.get() || admission?.running==false -> LobbyMessages.SelectionFailure.UNAVAILABLE
                     maintenance.closed() -> LobbyMessages.SelectionFailure.MAINTENANCE
+                    admission?.accepting==false -> LobbyMessages.SelectionFailure.UNAVAILABLE
                     else -> null
                 }
             },
+            readFailed={counters.connectionErrors.incrementAndGet()},
             information={information(navigation?.snapshot(),currentCharacters().profiles())},
             character={account->
                 val snapshot=navigation?.snapshot();val characters=currentCharacters()
