@@ -5,9 +5,11 @@ import org.logh7.engine.worldseed.SeedFaction
 
 data class UnitProductionPolicy(val peoplePerUnit: Int = 1000, val foodPerTroop: Int = 100,
     val suppliesPerTroop: Int = 20, val mineralPerTroop: Int = 10,
-    val mineralPerShipHour: Int = 10, val suppliesPerShipHour: Int = 5) {
+    val mineralPerShipHour: Int = 10, val suppliesPerShipHour: Int = 5,
+    /** evidence:guess (our own rule): automatic recruiting leaves this many adults where nobody can settle. */
+    val outpostAdultReserve: Int = 30_000) {
     init { require(listOf(peoplePerUnit, foodPerTroop, suppliesPerTroop, mineralPerTroop,
-        mineralPerShipHour, suppliesPerShipHour).all { it in 1..100000 }) }
+        mineralPerShipHour, suppliesPerShipHour).all { it in 1..100000 } && outpostAdultReserve >= 0) }
 }
 
 /** Manual products/terms; hours, batch interpretation and material/manpower costs are designed policy. */
@@ -84,6 +86,8 @@ internal class UnitProduction(private val galaxy: Galaxy, private val policy: Un
             modelLines[unit.power]?.get(stock.baseId)?.singleOrNull {it.unit.key==key}
         }
         var food = stock.food; var mineral = stock.mineral; var supplies = stock.supplies; var population = people.population; var adults = people.adults
+        // An outpost's population never grows back, so recruiting everyone would end its production for good.
+        val adultReserve=if(base.habitability==0) policy.outpostAdultReserve else 0
         var manufactured=0
         var recruitingMinerals=0
         val ratio=policyEconomy.suppliesPerMineral
@@ -105,7 +109,7 @@ internal class UnitProduction(private val galaxy: Galaxy, private val policy: Un
                 val peopleCost = if (unit.ship) 0 else count.toLong() * policy.peoplePerUnit
                 val missingSupplies=(supplyCost-supplies).coerceAtLeast(0)
                 if (count <= 0 || (key !in target && target.size >= if (unit.ship) 99 else 24) ||
-                    missingSupplies > supplyBudget-manufactured || foodCost > food || peopleCost > adults) {
+                    missingSupplies > supplyBudget-manufactured || foodCost > food || peopleCost > 0 && peopleCost > adults - adultReserve) {
                     hours = unit.hours
                     break
                 }

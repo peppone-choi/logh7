@@ -148,6 +148,24 @@ class CapitalProvisioningTest {
         assertEquals(0,complete.bases.getValue(1049).food)
     }
 
+    @Test fun automaticRecruitingLeavesAnOutpostItsLastThirtyThousandAdults() {
+        val world=Galaxy(listOf(galaxy.systems[0],galaxy.systems[1].copy(name="イゼルローン")),
+            listOf(galaxy.bases[0],galaxy.bases[1].copy(name="イゼルローン")),galaxy.starts)
+        for((adults,recruited) in listOf(31_000 to 1,30_999 to 0,30_000 to 0,12_000 to 0)) {
+            val initial=stock(1000,world,adults)
+            val fortress=initial.bases.getValue(1040).copy(units=UnitInventory(work=mapOf("T0" to 60)))
+            val saved=Store(initial.copy(bases=initial.bases+(1040 to fortress)))
+            val next=PlanetProduction(world,saved,0,policy).settle(1,86400).bases.getValue(1040)
+            assertEquals(recruited,next.units.troops.values.sum(),"$adults adults")
+            assertEquals(adults-1000*recruited,next.economy!!.adults)
+            // A save from before this rule may already be below the reserve: nobody is added or taken, and work goes on.
+            val later=PlanetProduction(world,saved,0,policy).settle(1,5*86400L).bases.getValue(1040)
+            assertEquals(next.economy,later.economy)
+            assertEquals(next.units.troops,later.units.troops)
+            assertTrue(later.supplies>next.supplies,"remaining workers keep making supplies")
+        }
+    }
+
     @Test fun completedFortressRecipeCanUseMinedMineralAndManufactureItsOwnSupplies() {
         val world=Galaxy(listOf(galaxy.systems[0],galaxy.systems[1].copy(name="イゼルローン")),
             listOf(galaxy.bases[0],galaxy.bases[1].copy(name="イゼルローン")),galaxy.starts)
