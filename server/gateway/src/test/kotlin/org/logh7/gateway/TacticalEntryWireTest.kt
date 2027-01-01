@@ -116,11 +116,11 @@ class TacticalEntryWireTest {
             second.send(SyntheticClient.opcode(0x0f00));through(second,0x0f01)
             // A peer arriving between 0f00 and 0f02 must not start another native
             // model import before the own-character anchor exists. The connection's own
-            // once-a-second refresh may still arrive before the clock reply.
+            // once-a-second refresh (033f, 033b, 0b0d) may still arrive before the clock reply.
             first.send(SyntheticClient.opcode(0x0300))
             do {
                 val opcode=ByteBuffer.wrap(first.receive()).getShort(4).toInt()
-                assertNotEquals(0x0f1f,opcode,"a peer's arrival reopened tactics before 0f02")
+                assertTrue(opcode in setOf(0x0301,0x033f,0x033b,0x0b0d),"unexpected 0x${opcode.toString(16)} before 0f02")
             } while(opcode!=0x0301)
             first.send(SyntheticClient.opcode(0x0f02))
             // Initialization first sends the viewer's individual definition, followed by

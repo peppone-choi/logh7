@@ -122,7 +122,8 @@ internal object TacticalFleetShoot {
             val poseUnit=poseStocks.outfits[outfitId]?.activeShips?.values?.singleOrNull {it.id==id} ?: unit
             val motion=poseUnit.tactical?.motion ?: state.motion
             val origin=motion.pose(shot.firesAt,poseUnit.posture,galaxy,poseStocks)
-            val targetPosition=TacticalFleetAttack.pose(poseVictim,shot.firesAt,posePlayers,poseStocks,galaxy).position
+            val victimPose=TacticalFleetAttack.pose(poseVictim,shot.firesAt,posePlayers,poseStocks,galaxy)
+            val targetPosition=victimPose.position
             if(TacticalTerrain.sharedSensorBlocked(galaxy,position.grid,camp,
                 origin.position,targetPosition,shot.firesAt,posePlayers.values,poseStocks))continue
             val effect=TacticalArmaments.effectiveness(mount,origin,targetPosition)
@@ -130,7 +131,7 @@ internal object TacticalFleetShoot {
             if(effect==0 || stocks.tacticalCommands.confused(id) || TacticalLineOfFire.blocked(id,position.grid,camp,origin.position,
                 targetPosition,shot.firesAt,posePlayers.values,poseStocks,galaxy) || mount.power==0 || !TacticalReload.canFire(unit,shot.weapon,shot.firesAt,scale) || state.sequence==Long.MAX_VALUE || OutfitSupplies.distribution(outfit).getValue(id)<cost)continue
             val resolved=TacticalCombat.strike(session,galaxy,players,stocks,id,position.grid,state.sequence+1,shot.firesAt,shot.target,shot.weapon,
-                TacticalArmaments.trainedMount(unit,mount,spec.number),effect,origin,victim)
+                TacticalArmaments.trainedMount(unit,mount,spec.number),effect,origin,victim,victimPose)
             stocks=resolved.first;impacts+=resolved.second
             outfit=stocks.outfits.getValue(outfitId)
             if(cost>0)outfit=OutfitSupplies.change(outfit,id,-cost)
