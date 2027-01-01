@@ -243,7 +243,9 @@ fn install(root: &Path, patch: &Path, entry: &Entry, state: &mut String) -> Resu
             .map_err(|_| "패치 상태를 기록하지 못했습니다".to_string())
     };
     record(&format!("{state}{PENDING}\n"))?;
-    fs::write(&destination, bytes).map_err(|_| "패치 파일을 쓰지 못했습니다")?;
+    fs::write(&destination, bytes).map_err(
+        |_| "패치 파일을 쓰지 못했습니다(게임이 켜져 있거나 파일이 읽기 전용일 수 있습니다)",
+    )?;
     record(state)
 }
 /// Windows에서는 백신·색인기 등이 상태 파일을 잠깐 열고 있으면 바꿔 넣기가 실패한다(2026-11-06 실측).
@@ -271,15 +273,32 @@ pub fn revert(root: &Path) -> Result<usize, String> {
 fn lock_installation(root: &Path) -> Result<fs::File, String> {
     use std::os::windows::fs::OpenOptionsExt;
     const FILE_FLAG_DELETE_ON_CLOSE: u32 = 0x04000000;
+    const ERROR_ACCESS_DENIED: i32 = 5;
+    let denied = |error: &std::io::Error| error.raw_os_error() == Some(ERROR_ACCESS_DENIED);
     // As with the download lock, Windows releases it when the last handle closes.
-    fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .share_mode(0)
-        .custom_flags(FILE_FLAG_DELETE_ON_CLOSE)
-        .open(root.join(LOCK))
-        .map_err(|_| {
-            "다른 패치 작업이 진행 중이거나 설치 폴더의 잠금 파일에 접근할 수 없습니다".into()
+    let open = || {
+        fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .share_mode(0)
+            .custom_flags(FILE_FLAG_DELETE_ON_CLOSE)
+            .open(root.join(LOCK))
+    };
+    let mut lock = open();
+    // 끝나는 중인 다른 작업의 잠금은 지워지는 동안에도 접근 거부로 보인다. 1초까지 다시 시도한다.
+    for _ in 0..40 {
+        if !lock.as_ref().is_err_and(denied) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(25));
+        lock = open();
+    }
+    lock.map_err(|error| {
+            if denied(&error) {
+                "게임 설치 폴더에 쓸 수 없습니다. Program Files가 아닌 폴더(예: C:\\Games\\LOGH7)로 게임을 복사하고 --setup이 만든 설정의 client_root를 그 폴더로 바꾸세요".into()
+            } else {
+                "다른 패치 작업이 진행 중이거나 설치 폴더의 잠금 파일에 접근할 수 없습니다".into()
+            }
         })
 }
 
@@ -388,6 +407,44 @@ mod tests {
             sha256(&[b'a'; 1000]),
             "41edece42d63e8d9bf515a9ba6932e1c20cbc9f5a5d134645adb5db1b9737ea3"
         );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_lock_that_is_being_deleted_is_waited_for() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let root = temp("lock-deleting");
+        let open = |flags: u32| {
+            fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .create(true)
+                .truncate(false)
+                .share_mode(7)
+                .custom_flags(flags)
+                .open(root.join(LOCK))
+                .unwrap()
+        };
+        let owner = open(0x04000000);
+        let scanner = open(0); // 백신처럼 잠금 파일을 잠깐 연 프로그램
+        drop(owner);
+        assert_eq!(
+            fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(root.join(LOCK))
+                .unwrap_err()
+                .raw_os_error(),
+            Some(5),
+            "the deletion is pending"
+        );
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            drop(scanner);
+        });
+        drop(lock_installation(&root).unwrap());
+        release.join().unwrap();
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

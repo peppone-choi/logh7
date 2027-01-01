@@ -6,6 +6,7 @@ rust-version = "1.85"
 publish = false
 
 [dependencies]
+rustls = { version = "0.23", default-features = false } # ureq의 오류를 가려 읽는다
 rustls-native-certs = "0.8"
 ureq = { version = "3.5.1", default-features = false, features = ["rustls"] }
 

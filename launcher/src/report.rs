@@ -2,7 +2,7 @@
 //!
 //! 플레이어가 `launcher.ini`에서 켰을 때만 포털에 실패 단계와 런처 버전을 한 번 보낸다.
 //! 계정·경로·주소·오류 문장은 보내지 않고, 보내지 못해도 런처의 결과는 바뀌지 않는다.
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const PATH: &str = "/api/launcher-failure";
 /// 이름 찾기부터 응답까지 전체 제한 시간. 다시 시도하지 않는다.
@@ -49,17 +49,38 @@ pub fn parse_origin(text: &str) -> Result<String, String> {
     }
 }
 
-/// 서버가 받아들였으면 true.
+/// 서버가 받아들였으면 true. 발급 기관을 모르는 연결은 아무것도 보내지 않았으므로 그때만 다음 인증서 목록으로 잇는다.
 pub fn send(origin: &str, stage: Stage) -> bool {
-    let secure = origin.starts_with("https://");
-    let mut config = ureq::Agent::config_builder()
-        .https_only(secure)
-        .max_redirects(0)
-        .timeout_global(Some(TIMEOUT));
-    if secure {
-        let Ok(tls) = crate::download::system_tls() else {
-            return false;
+    let deadline = Instant::now() + TIMEOUT;
+    if !origin.starts_with("https://") {
+        return post(origin, stage, None, TIMEOUT).is_ok_and(|status| status == 200);
+    }
+    for tls in crate::download::trusted_tls() {
+        let Some(left) = deadline
+            .checked_duration_since(Instant::now())
+            .filter(|left| !left.is_zero())
+        else {
+            break;
         };
+        match post(origin, stage, Some(tls), left) {
+            Err(error) if crate::download::unknown_issuer(&error) => {}
+            result => return result.is_ok_and(|status| status == 200),
+        }
+    }
+    false
+}
+
+fn post(
+    origin: &str,
+    stage: Stage,
+    tls: Option<ureq::tls::TlsConfig>,
+    limit: Duration,
+) -> Result<u16, ureq::Error> {
+    let mut config = ureq::Agent::config_builder()
+        .https_only(tls.is_some())
+        .max_redirects(0)
+        .timeout_global(Some(limit));
+    if let Some(tls) = tls {
         config = config.tls_config(tls);
     }
     config
@@ -75,7 +96,7 @@ pub fn send(origin: &str, stage: Stage) -> bool {
             env!("CARGO_PKG_VERSION")
         ))
         // 따라가지 않은 리다이렉트는 오류가 아닌 3xx로 돌아온다.
-        .is_ok_and(|response| response.status().as_u16() == 200)
+        .map(|response| response.status().as_u16())
 }
 
 #[cfg(test)]

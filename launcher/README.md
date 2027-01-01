@@ -92,6 +92,17 @@ cargo build --release --locked
 
 출력은 `target/release/logh7-launcher.exe`다. GitHub의 launcher CI는 Windows에서 검사·빌드하고 실행 파일과 설정 예제를 artifact로 보관한다. 게임 자산·dxwrapper·실제 계정 설정은 포함하지 않는다. 배포용 런처의 기능은 직접 인자 실행이며, 업데이터 주소 문자열 패치와 패치 내려받기는 후속 통합 대상으로 남긴다(로컬 패치 적용·되돌리기는 위 절).
 
+### 새 PC에서 필요한 것 (2027-01-01)
+
+- 배포 빌드는 C 런타임을 실행 파일에 넣는다(`.cargo/config.toml`). 이전 빌드는 `VCRUNTIME140.dll`이 없는 PC에서 열리지 않는다. `cargo`는 `launcher/`에서 실행해야 이 설정을 읽는다. 시험 `the_launcher_needs_no_visual_cpp_runtime`이 확인한다.
+- HTTPS 서버는 시스템 인증서로 먼저 확인하고, 실패하면 내장한 공개 인증기관 목록으로 한 번 더 확인한다. 새 Windows는 루트 인증서를 처음 쓸 때 받아 저장하므로 시스템 목록이 비어 있을 수 있다. 미신뢰 인증서와 이름 불일치는 두 목록 모두 거절한다.
+- `--check`와 실행은 시스템 로캘이 한국어가 아니거나 게임 폴더 경로를 그 로캘로 표현할 수 없으면 주의를 표시한다. 시스템 설정은 바꾸지 않는다.
+- 탐색기에서 연 창은 실패하면 Enter를 누를 때까지 닫지 않는다. 설치 폴더에 쓸 수 없으면 Program Files가 아닌 폴더로 옮기라고 안내한다.
+- `--setup`의 게임 폴더에는 따옴표가 붙은 경로도 넣을 수 있다.
+- 관리자 권한과 방화벽 수신 규칙은 쓰지 않는다. 런처는 서버로 나가는 연결만 연다.
+
+시험 `a_new_player_goes_from_setup_to_recovery_in_an_empty_folder`가 한글과 공백이 있는 빈 폴더에서 환경 변수를 비우고 설정→서버 확인→끊긴 내려받기 재개→적용→중단된 적용의 복구→다시 적용을 실행한다. 게임 파일 대신 시험 파일을 쓴다. 플레이어용 순서는 [새 PC 인수 절차](../docs/ops/new-pc-install.md)에 있다.
+
 ## 호스트 시험
 
 개발 중 게임은 [비활성 데스크톱 실행 정책](../docs/ops/background-client.md)을 따른다. 런처를 소유한 비활성 데스크톱에 띄우면 그 자식 게임도 부모의 데스크톱을 사용한다([Windows 데스크톱 연결 규칙](https://learn.microsoft.com/en-us/windows/win32/winstation/thread-connection-to-a-desktop)). 시험에서만 자식 생성 시점에 렌더링 캡처·포커스 조회 보정을 붙이고 게임 PID의 오디오 세션을 음소거한다. 제품 런처에 Frida·Python 의존성이나 데스크톱 전환 기능을 넣지 않는다.

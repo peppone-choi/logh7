@@ -15,6 +15,9 @@ same paths only. The server must be stopped: a running server is refused through
     state_backup.py export  ARCHIVE_DIR --dest OTHER_DISK_OR_SHARE
     state_backup.py prune   BACKUP_ROOT --keep N
 
+A world whose first character is not made yet has no character file. ``backup`` records that (``no_characters``) and
+``restore`` then also moves away a character file made later, so the world never meets characters it does not know.
+
 ``restore --force`` first moves the current files into ``ARCHIVE_DIR.replaced-<time>`` so the
 replaced state can be put back. Lock files (``*.lock``) are never copied.
 """
@@ -23,6 +26,8 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
+import shlex
 import shutil
 import sys
 import time
@@ -31,6 +36,8 @@ import urllib.request
 from pathlib import Path
 
 MANIFEST = "manifest.json"
+# The server's default ops port and the one of the local test server.
+DEFAULT_HEALTH = "http://127.0.0.1:47901/health http://127.0.0.1:47951/health"
 FORMAT = "LOGH7-STATE-BACKUP-1"
 
 
@@ -42,10 +49,37 @@ def sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def server_running(url: str | None) -> bool:
+def shell_line(*words: object) -> str:
+    """One command line that runs as printed (PowerShell and cmd on Windows, sh elsewhere)."""
+    def quoted(word: str) -> str:
+        if os.name != "nt":
+            return shlex.quote(word)
+        if "$" in word or "`" in word:  # PowerShell expands these inside double quotes.
+            return "'" + word.replace("'", "''") + "'"
+        return word if word and not set(word) - PLAIN else f'"{word}"'
+    return " ".join(quoted(str(word)) for word in words)
+
+
+PLAIN = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_=.")
+
+
+def tool_line(script: str, health: str | None, *words: object) -> str:
+    """A command line for a tool of this folder that checks the same health URLs as the current call."""
+    checked = [] if health == DEFAULT_HEALTH else [f"--health={health or ''}"]
+    return shell_line(Path(sys.executable).stem, Path(__file__).resolve().with_name(script), *checked, *words)
+
+
+def definitions_line(script: Path) -> str:
+    return shell_line("psql", "-v", "ON_ERROR_STOP=1", "-1", "-f", script.resolve())
+
+
+def server_running(urls: str | None) -> bool:
+    """True when any of the space-separated health URLs may have a server behind it."""
+    return any(answers(url) for url in (urls or "").split())
+
+
+def answers(url: str) -> bool:
     """Require a refused connection before allowing offline mutation; HTTP errors still mean a live listener."""
-    if not url:
-        return False
     try:
         # Windows loopback refusal can arrive just after two seconds.
         with urllib.request.urlopen(url, timeout=5):
@@ -66,16 +100,15 @@ def account_files(accounts: Path) -> list[tuple[Path, str]]:
 
 
 def state_files(characters: Path, world: Path, session: Path, accounts: Path | None = None) -> dict[str, list[tuple[Path, str]]]:
-    """Group -> [(absolute file, relative name)] for every non-lock state file."""
+    """Group -> [(absolute file, relative name)] for every non-lock state file. The character file may not exist yet."""
     def tree(root: Path) -> list[tuple[Path, str]]:
         if not root.is_dir():
             raise SystemExit(f"state directory not found: {root}")
         return sorted((p, p.relative_to(root).as_posix()) for p in root.rglob("*")
                       if p.is_file() and not p.name.endswith(".lock"))
-    if not characters.is_file():
-        raise SystemExit(f"characters file not found: {characters}")
-    siblings = [characters] + sorted(p for p in characters.parent.glob(characters.name + ".*")
-                                     if p.is_file() and not p.name.endswith(".lock"))
+    siblings = [characters] if characters.is_file() else []
+    siblings += sorted(p for p in characters.parent.glob(characters.name + ".*")
+                       if p.is_file() and not p.name.endswith(".lock"))
     groups = {"characters": [(p, p.name) for p in siblings], "world": tree(world), "session": tree(session)}
     if accounts is not None:  # Operator account edits (LOGH7_ACCOUNTS_FILE) are state too.
         if not accounts.is_file():
@@ -99,6 +132,32 @@ def surviving_files(characters: Path, world: Path, session: Path, accounts: Path
     return groups
 
 
+def has_characters(manifest: dict) -> bool:
+    """False for a backup of a world without characters (a live backup shows it only by the absent file)."""
+    return any(entry["group"] == "characters" and entry["name"] == manifest["characters"] for entry in manifest["files"])
+
+
+def check_no_characters(characters: Path, world: Path, groups: dict[str, list[tuple[Path, str]]]) -> None:
+    """A world before its first character, or a mistyped path? Refuse what is surely wrong and say the rest aloud."""
+    if not characters.parent.is_dir():
+        raise SystemExit(f"characters folder not found: {characters.parent}; check the path (LOGH7_CHARACTERS_FILE)")
+    if characters.exists():
+        raise SystemExit(f"not a file: {characters}; check the path (LOGH7_CHARACTERS_FILE)")
+    if not groups["characters"]:
+        for suffix in (".navigation.world-owner", ".planet-stocks.world-owner"):
+            for marker in characters.parent.glob("*" + suffix):
+                fields = marker.read_text(encoding="utf-8").strip().split("\t")
+                if len(fields) == 2 and Path(fields[1]).resolve() == world.resolve():
+                    raise SystemExit(f"characters file not found: {characters}; this world uses "
+                                     f"{marker.with_name(marker.name[:-len(suffix)])}")
+        if not groups["world"] and not groups["session"]:
+            raise SystemExit(f"nothing is saved at these paths (characters {characters}, world {world}); check the paths")
+    print(f"no characters file at {characters}: recorded as a world without characters. " +
+          ("Its other files are there." if groups["characters"] else
+           "WARNING: no other file has this name either. If the world already has characters, the path is wrong "
+           "(LOGH7_CHARACTERS_FILE) and this backup does not hold them."))
+
+
 def check_owner(characters: Path, world: Path) -> None:
     for marker in characters.parent.glob(characters.name + ".*.world-owner"):
         fields = marker.read_text(encoding="utf-8").strip().split("\t")
@@ -118,10 +177,16 @@ def backup(args: argparse.Namespace) -> None:
     roots = {"characters": characters.parent, "world": world, "session": session}
     if accounts is not None:
         roots["accounts"] = accounts.parent
+    groups = state_files(characters, world, session, accounts)
+    if not characters.is_file():
+        check_no_characters(characters, world, groups)
     files = []
-    for group, entries in state_files(characters, world, session, accounts).items():
+    # Named only when complete: a full disk or a crash leaves ``.partial``, which the next try replaces.
+    partial = out.with_name(out.name + ".partial")
+    shutil.rmtree(partial, ignore_errors=True)
+    for group, entries in groups.items():
         for source, name in entries:
-            target = out / group / name
+            target = partial / group / name
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(source, target)
             files.append({"group": group, "name": name, "size": target.stat().st_size, "sha256": sha256(target)})
@@ -131,11 +196,18 @@ def backup(args: argparse.Namespace) -> None:
                 "roots": {k: str(v) for k, v in roots.items()}, "characters": characters.name, "files": files}
     if accounts is not None:
         manifest["accounts"] = accounts.name
-    (out / MANIFEST).write_text(json.dumps(manifest, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    if not has_characters(manifest):
+        manifest["no_characters"] = True
+    partial.mkdir(parents=True, exist_ok=True)
+    (partial / MANIFEST).write_text(json.dumps(manifest, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    load(partial)
+    partial.rename(out)
     print(f"backup {out}: {len(files)} files")
 
 
 def load(archive: Path) -> dict:
+    if not (archive / MANIFEST).is_file():
+        raise SystemExit(f"not a finished backup (no {MANIFEST}): {archive}")
     manifest = json.loads((archive / MANIFEST).read_text(encoding="utf-8"))
     if manifest.get("format") != FORMAT:
         raise SystemExit(f"unsupported backup format: {manifest.get('format')}")
@@ -144,6 +216,8 @@ def load(archive: Path) -> dict:
            or sha256(archive / f["group"] / f["name"]) != f["sha256"]]
     if bad:
         raise SystemExit("backup damaged: " + ", ".join(bad))
+    if not has_characters(manifest) and not (manifest.get("no_characters") or manifest.get("live")):
+        raise SystemExit(f"backup damaged: characters/{manifest['characters']} is not listed")
     return manifest
 
 
@@ -207,6 +281,8 @@ def restore(args: argparse.Namespace) -> None:
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.move(str(source), target)
         print(f"replaced state moved to {saved}")
+        if not has_characters(manifest) and (saved / "characters" / characters.name).is_file():
+            print(f"the world had no characters at this backup, so {characters} was moved there too")
     restored = 0
     for entry in manifest["files"]:
         if entry["group"] == DEFINITIONS:
@@ -231,7 +307,7 @@ def definitions_hint(manifest: dict, folder: Path) -> None:
     for entry in manifest["files"]:
         if entry["group"] == DEFINITIONS:
             script = (folder / DEFINITIONS / entry["name"]).resolve()
-            print(f"definitions DB not restored here; with the server stopped run: psql -v ON_ERROR_STOP=1 -1 -f {script}")
+            print(f"definitions DB not restored here; with the server stopped run: {definitions_line(script)}")
 
 
 def restore_to(args: argparse.Namespace) -> None:
@@ -275,6 +351,8 @@ def restore_to(args: argparse.Namespace) -> None:
             raise SystemExit(f"restore copy mismatch: {target}")
     characters = roots["characters"] / manifest["characters"]
     print(f"restored {len(manifest['files'])} files from {archive} into {root} ({rebound} world-owner markers rebound)")
+    if not has_characters(manifest):
+        print("the world had no characters at this backup; the server makes the file with the first one")
     print(f"LOGH7_CHARACTERS_FILE={characters}")
     print(f"LOGH7_WORLD_STATE_DIR={world}")
     print(f"LOGH7_SESSION_STORE_DIR={roots['session'].resolve()}")
@@ -285,8 +363,8 @@ def restore_to(args: argparse.Namespace) -> None:
 
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="Offline backup/restore of the game server file state.")
-    parser.add_argument("--health", default="http://127.0.0.1:47951/health",
-                        help="ops health URL used to refuse a running server ('' to skip)")
+    parser.add_argument("--health", default=DEFAULT_HEALTH,
+                        help="ops health URLs (space-separated) used to refuse a running server ('' to skip)")
     commands = parser.add_subparsers(dest="command", required=True)
     take = commands.add_parser("backup")
     take.add_argument("--characters", required=True)

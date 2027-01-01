@@ -164,13 +164,13 @@ impl Config {
         let root = self
             .client_root
             .canonicalize()
-            .map_err(|_| "client_root 경로가 없습니다")?;
+            .map_err(|_| "게임 설치 폴더(client_root)를 찾지 못했습니다. 경로를 확인하세요")?;
         if !root.join("data").is_dir() {
-            return Err("client_root에 data 디렉터리가 없습니다".into());
+            return Err("게임 설치 폴더(client_root)에 data 폴더가 없습니다. exe와 data가 함께 있는 폴더를 지정하세요".into());
         }
         let exe = root.join("exe/G7MTClient.exe");
         if !exe.is_file() {
-            return Err("client_root에 exe/G7MTClient.exe가 없습니다".into());
+            return Err("게임 설치 폴더(client_root)에 exe/G7MTClient.exe가 없습니다. exe와 data가 함께 있는 폴더를 지정하세요".into());
         }
         Ok(exe)
     }

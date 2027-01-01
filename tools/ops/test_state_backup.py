@@ -179,7 +179,7 @@ class StateBackupTest(unittest.TestCase):
             self.run_tool("restore", str(self.archive), "--force")
         self.assertEqual("stocks\n", (self.world / "slot-1" / "stocks.tsv").read_text())
         self.assertIn("restored 5 files", out.getvalue())
-        self.assertIn(f"psql -v ON_ERROR_STOP=1 -1 -f {script.resolve()}", out.getvalue())
+        self.assertIn(state_backup.definitions_line(script), out.getvalue())
         clean = self.archive.parent / "clean-definitions"
         out = io.StringIO()
         with redirect_stdout(out):
@@ -189,6 +189,55 @@ class StateBackupTest(unittest.TestCase):
         script.write_text("tampered\n")
         with self.assertRaises(SystemExit):
             self.run_tool("verify", str(self.archive))
+
+    def test_a_world_without_characters_is_backed_up_and_a_later_character_file_is_moved_away(self):
+        import io
+        import json
+        from contextlib import redirect_stdout
+        self.characters.unlink()
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.take()
+        self.assertIn("recorded as a world without characters. Its other files are there", out.getvalue())
+        self.assertTrue(json.loads((self.archive / "manifest.json").read_text(encoding="utf-8"))["no_characters"])
+        self.characters.write_text("made later\n")
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.run_tool("restore", str(self.archive), "--force")
+        self.assertIn("was moved there too", out.getvalue())
+        self.assertFalse(self.characters.exists())
+        self.assertTrue(self.owner.exists())
+        replaced = next(self.archive.parent.glob("backup.replaced-*"))
+        self.assertEqual("made later\n", (replaced / "characters" / self.characters.name).read_text())
+        # Without the mark an offline backup that lacks the file is a damaged one.
+        manifest = self.archive / "manifest.json"
+        manifest.write_text(manifest.read_text(encoding="utf-8").replace('"no_characters": true', '"x": true'), encoding="utf-8")
+        with self.assertRaisesRegex(SystemExit, "backup damaged"):
+            self.run_tool("verify", str(self.archive))
+
+    def test_a_mistyped_characters_path_is_told_apart_from_a_world_without_characters(self):
+        import io
+        from contextlib import redirect_stdout
+        real = self.characters
+        self.characters = real.with_name("charcters.properties")
+        with self.assertRaisesRegex(SystemExit, "this world uses .*characters.properties"):
+            self.take()
+        self.characters = self.state / "missing" / real.name
+        with self.assertRaisesRegex(SystemExit, "characters folder not found"):
+            self.take()
+        self.assertFalse(self.archive.exists())
+        self.owner.unlink()
+        self.characters = real.with_name("charcters.properties")
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.take()
+        self.assertIn("WARNING", out.getvalue())
+        empty = self.state.parent / "empty"
+        (empty / "world").mkdir(parents=True)
+        (empty / "session").mkdir()
+        with self.assertRaisesRegex(SystemExit, "nothing is saved"):
+            self.run_tool("backup", "--characters", str(empty / "c"), "--world", str(empty / "world"),
+                          "--session", str(empty / "session"), "--out", str(empty / "out"))
 
     def test_running_server_is_refused(self):
         original = state_backup.server_running

@@ -1,0 +1,4 @@
+# 새 Windows에는 Visual C++ 재배포 패키지(VCRUNTIME140.dll)가 없을 수 있어 C 런타임을 실행 파일에 넣는다.
+# 작성자: Peppone Choi
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
