@@ -37,6 +37,8 @@ def serve(reply, context=None):
         def do_GET(self):
             reply(self)
 
+        do_POST = do_GET
+
         def log_message(self, *args):
             pass
 
@@ -258,6 +260,39 @@ def authenticated_apply(launcher, root):
     assert reverted.returncode == 0 and destination.read_bytes() == b"previous", reverted
 
 
+def failure_report(launcher, root):
+    # The certificate authority files were made by exercise().
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(root / "leaf.pem", root / "leaf.key")
+    received = []
+
+    def portal(request):
+        body = request.rfile.read(int(request.headers["Content-Length"])).decode()
+        received.append((request.command, request.path, request.headers["Host"], request.headers["Origin"], body))
+        request.send_response(200)
+        request.send_header("Content-Length", "0")
+        request.end_headers()
+
+    env = {**os.environ, "NO_PROXY": "localhost"}
+    version = subprocess.run([launcher, "--version"], capture_output=True, encoding="utf-8").stdout.split()[1]
+    with serve(portal, context) as port:
+        config = root / "report.ini"
+        config.write_text("host=127.0.0.1\nport=47900\naccount=fixture\nclient_root=.\n"
+                          f"report_failures=true\nreport_url=https://localhost:{port}\n", encoding="utf-8")
+
+        def revert(**extra):
+            result = subprocess.run([launcher, "--config", config, "--revert-patch"], env={**env, **extra},
+                                    capture_output=True, encoding="utf-8", timeout=15)
+            assert result.returncode == 1 and "패치 되돌리기: 적용된 패치가 없습니다" in result.stderr, result
+            return result.stderr
+
+        assert "알리지 못했습니다" in revert() and not received, received
+        assert "알렸습니다" in revert(SSL_CERT_FILE=str(root / "ca.pem"))
+        host = f"localhost:{port}"
+        assert received == [("POST", "/api/launcher-failure", host, f"https://{host}",
+                             f"stage=revert&version={version}")], received
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="logh7-https-") as folder:
         launcher = Path(sys.argv[1]).resolve()
@@ -265,4 +300,5 @@ if __name__ == "__main__":
         exercise(launcher, root)
         safe_failure_output(launcher, root)
         authenticated_apply(launcher, root)
-    print("HTTPS trust, download resume, authenticated apply, rollback, and safe failure output passed")
+        failure_report(launcher, root)
+    print("HTTPS trust, download resume, authenticated apply, rollback, safe failure output, and failure report passed")

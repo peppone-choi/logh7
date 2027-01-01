@@ -10,7 +10,7 @@ function reply(body: string, status: number) {
 
 export async function portalRequest(
   request: Request,
-  path: "/register" | "/password" | "/recovery-code" | "/password-reset" | "/inquiry",
+  path: "/register" | "/password" | "/recovery-code" | "/password-reset" | "/inquiry" | "/launcher-failure",
   results: Record<number, readonly string[] | RegExp>,
   limit = 512,
 ) {

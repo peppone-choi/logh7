@@ -10,12 +10,13 @@ import java.net.URLDecoder
 
 /** Loopback API for the player portal. Author: Peppone Choi (peppone-choi). */
 internal fun startPlayerRegistration(port: Int, accounts: FileAccounts, nanoTime: () -> Long = System::nanoTime,
-    inquiries: PlayerInquiries? = null): AutoCloseable {
+    inquiries: PlayerInquiries? = null, launcherFailures: LauncherFailures? = null): AutoCloseable {
     val server = HttpServer.create(InetSocketAddress("127.0.0.1", port), 16)
     val registrations = PortalAttempts(nanoTime)
     val changes = PortalAttempts(nanoTime)
     val resets = PortalAttempts(nanoTime)
     val inquiryAttempts = PortalAttempts(nanoTime)
+    val launcherReports = PortalAttempts(nanoTime, LauncherFailures.MAX_PER_MINUTE, LauncherFailures.MAX_PER_MINUTE)
     fun route(path: String, handle: (HttpExchange) -> Pair<Int, String>) = server.createContext(path) { exchange ->
         exchange.use {
             val (status, result) = when {
@@ -100,6 +101,16 @@ internal fun startPlayerRegistration(port: Int, accounts: FileAccounts, nanoTime
             }
         }
     }
+    if (launcherFailures != null) route("/launcher-failure") { exchange ->
+        accountForm(exchange, setOf("stage", "version"), LauncherFailures.MAX_FORM) { values ->
+            val stage = LauncherFailures.stage(values.getValue("stage"))
+            when {
+                stage == null || !LauncherFailures.validVersion(values.getValue("version")) -> 400 to "invalid_request"
+                !launcherReports.allow("") -> 429 to "retry_later"
+                else -> { launcherFailures.count(stage); 200 to "counted" }
+            }
+        }
+    }
     server.start()
     return AutoCloseable { server.stop(0) }
 }
@@ -133,7 +144,7 @@ private fun accountForm(exchange: HttpExchange, required: Set<String>, limit: In
 }
 
 /** Short local limits before expensive password verification. The global limit also bounds the account map. */
-private class PortalAttempts(private val nanoTime: () -> Long) {
+private class PortalAttempts(private val nanoTime: () -> Long, private val perAccount: Int = 5, private val perMinute: Int = 60) {
     private var started = nanoTime()
     private var total = 0
     private val counts = mutableMapOf<String, Int>()
@@ -146,7 +157,7 @@ private class PortalAttempts(private val nanoTime: () -> Long) {
             counts.clear()
         }
         val count = counts.getOrDefault(account, 0)
-        if (total >= 60 || count >= 5) return false
+        if (total >= perMinute || count >= perAccount) return false
         counts[account] = count + 1
         total++
         return true

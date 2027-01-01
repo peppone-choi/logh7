@@ -43,6 +43,7 @@ fun main() {
         org.logh7.gateway.FileAccounts(it, reserveRemovedNames = registrationPort != null).also { file -> file.names() }
     }
     val inquiries = accountPath?.let { PlayerInquiries.beside(it) }
+    val launcherFailures = registrationPort?.let { LauncherFailures() }
     val runtimes=ArrayDeque<AutoCloseable>()
     fun closeAll()=synchronized(runtimes) {
         var failure:Throwable?=null
@@ -62,10 +63,12 @@ fun main() {
         val worldIdentities=mutableSetOf<String>()
         sessions.forEach {
             it.stateDirectory?.let(java.nio.file.Files::createDirectories)
-            runtimes.addFirst(startGameRuntime(it.environment,directory,it.id,it.name,accounts,fame,worldIdentities,jev,dialogue,inquiries))
+            runtimes.addFirst(startGameRuntime(it.environment,directory,it.id,it.name,accounts,fame,worldIdentities,jev,dialogue,inquiries,
+                // Players report to the server, not a session: one session exports the counts, so one alert fires.
+                launcherFailures.takeIf { _ -> it === sessions.first() }))
         }
         if (registrationPort != null) {
-            runtimes.addFirst(startPlayerRegistration(registrationPort, checkNotNull(accounts), inquiries = inquiries))
+            runtimes.addFirst(startPlayerRegistration(registrationPort, checkNotNull(accounts), inquiries = inquiries, launcherFailures = launcherFailures))
             println("LOGH7 player registration API: 127.0.0.1:$registrationPort")
         }
         Runtime.getRuntime().addShutdownHook(Thread {closeAll()})
@@ -77,7 +80,8 @@ internal fun startGameRuntime(environment:RuntimeEnvironment,lobby:org.logh7.gat
     sessionId:Int=1,sessionName:String=org.logh7.protocol.LobbyMessages.LOCAL_SESSION_NAME,
     sharedAccounts:org.logh7.gateway.FileAccounts?=null,accountFame:org.logh7.gateway.FameLedger?=null,
     worldIdentities:MutableSet<String> = mutableSetOf(),jev:JevNpcTargeting?=null,
-    npcDialogue:org.logh7.gateway.NpcCombatDialogue?=null,inquiries:PlayerInquiries?=null):AutoCloseable {
+    npcDialogue:org.logh7.gateway.NpcCombatDialogue?=null,inquiries:PlayerInquiries?=null,
+    launcherFailures:LauncherFailures?=null):AutoCloseable {
     fun port(name:String,default:Int):Int {
         val value=environment[name]?.let {it.toIntOrNull() ?: error("$name must be an integer port")} ?: default
         require(value in 1..65535) {"$name must be in 1..65535"}
@@ -358,7 +362,7 @@ internal fun startGameRuntime(environment:RuntimeEnvironment,lobby:org.logh7.gat
             originalCandidateStore=originalCandidateStore,originalCandidates=originalCandidates,
             facilityCommands=world?.facilityCommands ?: org.logh7.engine.FacilityCommandCatalog.UNCONNECTED,
             stateDisk=(environment["LOGH7_WORLD_STATE_DIR"] ?: environment["LOGH7_SESSION_STORE_DIR"])?.let {Path.of(it)},
-            gatewayCounters=gateway.counters::snapshot,
+            gatewayCounters={ gateway.counters.snapshot() + launcherFailures?.snapshot().orEmpty() },
             playerConnections = object : org.logh7.ops.PlayerConnectionAdmin {
                 override val sessionLabel = "$sessionName ($sessionId)"
                 override fun current() = gateway.playerConnections()
