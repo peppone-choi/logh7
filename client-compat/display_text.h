@@ -38,19 +38,56 @@ inline bool storeDisplayName(const wchar_t* text,std::string& result,unsigned ca
     result.swap(stored);
     return true;
 }
-// A runtime (not catalogue) wide text narrowed for the CD's CP932 decode. False leaves ASCII and unstorable text native.
+// A text the two forms below cannot hold whole (longer than a name field, with a letter that has neither a glyph slot nor
+// a CP932 form): only such letters are escaped, the rest keeps the resource form. The result never exceeds the size those
+// forms already reach (58 bytes for a name, two bytes a unit otherwise); past that, and for a lone surrogate, the letter
+// becomes '?'. Without this the whole text went through the ACP and came back as half-width kana.
+inline void narrowMixedText(const std::wstring& text,std::string& out) {
+    static constexpr char digits[]="0123456789ABCDEF";
+    std::string encoded;
+    size_t remaining=0;                  // bytes the letters still to come take at least
+    auto plain=[&](size_t i) {return encodeKoreanResource(text.substr(i,1).c_str(),encoded);};
+    for (size_t i=0;i<text.size();++i) remaining+=plain(i) ? encoded.size() : 1;
+    const size_t limit=text.size()*2>58 ? text.size()*2 : 58;
+    std::string result;
+    unsigned open=0;                     // units in the escaped segment being written
+    for (size_t i=0;i<text.size();) {
+        if (plain(i)) {
+            if (open) {result+='\x1f';open=0;}
+            result+=encoded;remaining-=encoded.size();++i;continue;
+        }
+        const size_t units=text[i]>=0xd800 && text[i]<=0xdbff && i+1<text.size() &&
+            text[i+1]>=0xdc00 && text[i+1]<=0xdfff ? 2 : 1;
+        remaining-=units;
+        const bool join=open && open+units<displayNameUnits;
+        const size_t size=result.size()+(join ? 0 : (open ? 1 : 0)+sizeof(displayNamePrefix)-1)+4*units+1+remaining;
+        if (!validDisplayUnits(text.substr(i,units)) || size>limit) {
+            if (open) {result+='\x1f';open=0;}
+            result+='?';i+=units;
+            continue;
+        }
+        if (!join) {if (open) result+='\x1f';result+=displayNamePrefix;open=0;}
+        for (size_t n=0;n<units;++n) for (int shift=12;shift>=0;shift-=4)
+            result+=digits[(static_cast<unsigned>(text[i+n])>>shift)&15];
+        open+=static_cast<unsigned>(units);i+=units;
+    }
+    if (open) result+='\x1f';
+    out.swap(result);
+}
+// A runtime (not catalogue) wide text narrowed for the CD's CP932 decode. False leaves ASCII text native.
 // The escaped form takes four bytes a unit, so it is limited to the 13 units of a native name field: some callers copy
 // the narrow name into a 128-byte stack array (namecard question).
 static constexpr unsigned runtimeNameUnits=14;
 inline bool narrowRuntimeName(const wchar_t* text,std::string& out) {
-    return hasWideText(text) && (encodeKoreanResource(text,out) || storeDisplayName(text,out,runtimeNameUnits));
+    if (!hasWideText(text)) return false;
+    if (!encodeKoreanResource(text,out) && !storeDisplayName(text,out,runtimeNameUnits)) narrowMixedText(text,out);
+    return true;
 }
-// A UTF-16 name for a native "%s" ANSI format, which reads char*. ASCII is copied; any other letter that neither form
-// holds becomes '?', so the rest of the notice still decodes.
+// A UTF-16 name for a native "%s" ANSI format, which reads char*. ASCII is copied.
 inline const char* formatNameArgument(const wchar_t* name,std::string& out) {
     if (name && narrowRuntimeName(name,out)) return out.c_str();
     out.clear();
-    for (;name && *name;++name) out+=*name<128 ? static_cast<char>(*name) : '?';
+    for (;name && *name;++name) out+=static_cast<char>(*name);
     return out.c_str();
 }
 inline int displayHex(wchar_t ch) {

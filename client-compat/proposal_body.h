@@ -177,6 +177,17 @@ static int __cdecl bodyAssignmentSupplies(BYTE* ctx) {
     BYTE* record=bodyAssignment(ctx) ? assignmentRecord() : nullptr;if(!record)return bodyFallback(ctx);
     return signedText(ctx,-static_cast<long long>(at<int>(record,0x300)));
 }
+// The stub the other 112 keywords keep copies 未実装 from 00787790 straight into the body (0052167e: mov edi,imm32;
+// repne scasb; rep movs), past every translated CString path. Only that pointer changes.
+static constexpr unsigned bodyStubText=0x52167e;
+static constexpr BYTE bodyStubExpected[5]={0xbf,0x90,0x77,0x78,0x00};
+static bool installProposalStubText() {
+    const auto original=reinterpret_cast<const char*>(0x787790);
+    const char* text=logh::koreanStaticResource(original);
+    if(text==original || memcmp(reinterpret_cast<void*>(bodyStubText),bodyStubExpected,5))return false;
+    BYTE load[5]={0xbf};memcpy(load+1,&text,4);
+    return patchBytes(reinterpret_cast<void*>(bodyStubText),bodyStubExpected,load,5);
+}
 static bool installProposalBody() {
     // Each 8-byte entry is {keyword, handler} starting at 0x786b78, so a keyword's handler slot is the next
     // pointer after its string pointer.
@@ -196,7 +207,7 @@ static bool installProposalBody() {
     }
     BYTE call[5]={0xe8};
     *reinterpret_cast<LONG*>(call+1)=static_cast<LONG>(reinterpret_cast<BYTE*>(&assignmentPairRender)-reinterpret_cast<BYTE*>(assignmentPairCall)-5);
-    return patchBytes(reinterpret_cast<void*>(assignmentPairCall),assignmentPairExpected,call,5);
+    return patchBytes(reinterpret_cast<void*>(assignmentPairCall),assignmentPairExpected,call,5) && installProposalStubText();
 }
 
 // A 0x0f13 row does not set the template variant (world+0x12670c, S+0x2b8), so it kept the previous 0x0f14 reply
