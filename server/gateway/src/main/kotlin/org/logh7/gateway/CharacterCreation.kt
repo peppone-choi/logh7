@@ -220,12 +220,19 @@ class CharacterCreation(private val file: Path? = null, private val clock: Clock
     @Synchronized fun carry(account:String,data:CharacterMessages.Generate):Boolean {
         return carry(account,CharacterProfile.legacy(data))
     }
-    @Synchronized fun carry(account:String,profile:CharacterProfile):Boolean {
-        val data=profile.character
-        require(data.generated && data.category==4 && data.id>0)
-        if (account in registered || registered.values.any {it.character.id==data.id}) return false
-        val next=registered+(account to profile)
-        save(next);registered[account]=profile;nextId=maxOf(nextId,data.id+1);return true
+    fun carry(account:String,profile:CharacterProfile):Boolean = carryAll(mapOf(account to profile)).isNotEmpty()
+    /** Carries every eligible character with one durable write and returns the accounts that were added. */
+    @Synchronized internal fun carryAll(profiles:Map<String,CharacterProfile>):Set<String> {
+        val ids=registered.values.mapTo(hashSetOf()) {it.character.id}
+        val added=profiles.filter {(account,profile)->
+            val data=profile.character
+            require(data.generated && data.category==4 && data.id>0)
+            account !in registered && ids.add(data.id)
+        }
+        if(added.isEmpty())return emptySet()
+        save(registered+added);registered.putAll(added)
+        nextId=maxOf(nextId,added.values.maxOf {it.character.id}+1)
+        return added.keys
     }
     @Synchronized fun registeredCharacters():List<CharacterMessages.Generate> {
         resolveLottery();return registered.values.map {it.character}.sortedBy { it.id }.map(::displayed)
