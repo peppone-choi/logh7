@@ -62,6 +62,42 @@ class PlayerRegistrationTest {
         assertFalse(AccountPassword.matches(stored, "changed"))
     }
 
+    @Test fun aFailedAccountWriteCanBeRetriedAndLogsNoCredentials() {
+        val path = directory.resolve("accounts.properties")
+        Files.writeString(path, "pilot=original\n")
+        val accounts = FileAccounts(path)
+        val port = ServerSocket(0, 0, InetAddress.getByName("127.0.0.1")).use { it.localPort }
+        val standardError = System.err
+        val log = java.io.ByteArrayOutputStream()
+        try {
+            System.setErr(java.io.PrintStream(log, true, Charsets.UTF_8))
+            startPlayerRegistration(port, accounts).use {
+                HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build().use { client ->
+                    fun post(route: String, body: String): Pair<Int, String> {
+                        val response = client.send(HttpRequest.newBuilder(URI("http://127.0.0.1:$port/$route"))
+                            .timeout(Duration.ofSeconds(5)).header("Content-Type", "application/x-www-form-urlencoded")
+                            .header("X-Logh7-Portal", "1").POST(HttpRequest.BodyPublishers.ofString(body)).build(),
+                            HttpResponse.BodyHandlers.ofString())
+                        return response.statusCode() to response.body()
+                    }
+                    val register = "account=newcomer&password=Zq7join"
+                    val change = "account=pilot&currentPassword=original&newPassword=Zq7next"
+                    val blocked = Files.createDirectory(directory.resolve("accounts.properties.tmp"))
+                    assertEquals(503 to "unavailable", post("register", register))
+                    assertEquals(503 to "unavailable", post("password", change))
+                    Files.delete(blocked)
+                    assertFalse(accounts.containsKey("newcomer"))
+                    assertEquals("original", accounts["pilot"])
+                    assertEquals(201 to "created", post("register", register))
+                    assertEquals(200 to "changed", post("password", change))
+                }
+            }
+        } finally { System.setErr(standardError) }
+        val text = log.toString(Charsets.UTF_8)
+        assertTrue("could not write the account file" in text)
+        for (secret in listOf("Zq7join", "Zq7next", "original")) assertFalse(secret in text)
+    }
+
     @Test fun portalVerifiesCurrentPasswordAndLimitsRetriesWithoutRevivingDeletedAccounts() {
         val path = directory.resolve("accounts.properties")
         Files.writeString(path, "pilot=original\n")

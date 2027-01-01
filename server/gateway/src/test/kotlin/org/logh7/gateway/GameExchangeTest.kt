@@ -753,10 +753,31 @@ class GameExchangeTest {
         val repeated = assertNotNull(game.takePendingWorld())
         pending.complete(org.logh7.engine.NavigationResult(null, previous = inSpace,
             rejection = org.logh7.engine.NavigationRejection.BASE))
-        assertEquals(listOf(0x0b06, 0x0356, 0x0325), opcodes(repeated.join()))
+        assertEquals(listOf(0x0b06, 0x0356, 0x0325, 0x0500), opcodes(repeated.join()))
         assertEquals(1, ByteBuffer.wrap(repeated.join().first()).int)
+        assertContentEquals(ChatMessages.invalidCommand(0x0b06, "[출항] 거점에 정박 중일 때만 가능"), repeated.join().last())
+        var sequence = 9L
+        fun refusedNotice(request: ByteArray, rejection: org.logh7.engine.NavigationRejection, detained: Boolean = false): ByteArray {
+            pending = CompletableFuture()
+            game.accept(0x30, encrypted(request, sequence++))
+            val operation = assertNotNull(game.takePendingWorld())
+            pending.complete(org.logh7.engine.NavigationResult(null, previous = player, rejection = rejection,
+                blockedByDetention = detained))
+            return operation.join().last()
+        }
+        for ((rejection, text) in listOf(org.logh7.engine.NavigationRejection.EMBARKED to "기함 부두로 이동하세요",
+            org.logh7.engine.NavigationRejection.ACCESS to "아군 거점에서만 가능",
+            org.logh7.engine.NavigationRejection.CARD to "함장 카드 필요",
+            org.logh7.engine.NavigationRejection.BUSY to "동행 인물·재편성 대기"))
+            assertContentEquals(ChatMessages.invalidCommand(0x0b06, "[출항] $text"), refusedNotice(departure, rejection))
+        assertContentEquals(ChatMessages.invalidCommand(0x0b06, "[출항] 구금 중 출항 불가"),
+            refusedNotice(departure, org.logh7.engine.NavigationRejection.BUSY, detained = true))
+        for ((detained, text) in listOf(true to "구금 중 기항 불가", false to "동행 인물·재편성 대기")) {
+            val refusedDock = refusedNotice(command, org.logh7.engine.NavigationRejection.BUSY, detained)
+            assertEquals(ChatMessages.Spot(1001, "[기항] $text"), ChatMessages.spot(refusedDock.copyOfRange(4, refusedDock.size)))
+        }
         pending = CompletableFuture()
-        game.accept(0x30, encrypted(departure, 9))
+        game.accept(0x30, encrypted(departure, sequence))
         val woundedDeparture = assertNotNull(game.takePendingWorld())
         val wounded = player.copy(spotId = 0, hull = org.logh7.engine.FlagshipHull(3, 100, woundedUntil = 999))
         pending.complete(org.logh7.engine.NavigationResult(null, previous = wounded,

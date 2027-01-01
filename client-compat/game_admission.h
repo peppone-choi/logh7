@@ -19,7 +19,7 @@ static void CALLBACK pollGameAdmission(HWND window,UINT,UINT_PTR timer,DWORD) {
     if(owner!=GetCurrentProcessId())window=nullptr;
     const wchar_t* message=L"현재 세션에 참가할 수 없습니다.\n기존 접속과 세션 상태를 확인한 뒤 다시 접속하세요.\n확인을 누르면 게임을 닫습니다.";
     if(rejection==logh::GameAdmissionRejection::AlreadyOnline)
-        message=L"이 계정은 이미 이 세션에 접속 중입니다.\n기존 게임을 종료한 뒤 다시 접속하세요.\n확인을 누르면 이 게임 창을 닫습니다.";
+        message=L"이 계정은 이미 이 세션에 접속 중입니다.\n기존 게임을 종료한 뒤 다시 접속하세요.\n접속이 끊긴 직후라면 잠시 뒤 다시 시도하세요.\n확인을 누르면 이 게임 창을 닫습니다.";
     if(rejection==logh::GameAdmissionRejection::Maintenance)
         message=L"이 세션은 현재 점검 중입니다.\n점검이 끝난 뒤 다시 접속하세요.\n확인을 누르면 이 게임 창을 닫습니다.";
     MessageBoxW(window,message,L"게임 참가 거절",MB_OK|MB_ICONERROR);

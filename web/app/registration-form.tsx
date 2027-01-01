@@ -12,6 +12,7 @@ const serverErrors = {
   invalid_password: { field: "password", message: "공백 없이 영문, 숫자, 기호로 1~10자를 입력하세요." },
   too_large: { field: null, message: "입력이 너무 깁니다. 아이디와 비밀번호의 길이를 확인해 주세요." },
   retry_later: { field: null, message: "가입 시도가 너무 많습니다. 1분 뒤 다시 시도해 주세요." },
+  forbidden: { field: null, message: "이 주소에서는 가입할 수 없습니다. 운영자가 안내한 주소로 다시 접속해 주세요." },
   unavailable: { field: null, message: "가입 결과를 확인하지 못했습니다. 잠시 후 같은 아이디와 비밀번호로 다시 시도하세요." },
 } as const;
 const errors = {
