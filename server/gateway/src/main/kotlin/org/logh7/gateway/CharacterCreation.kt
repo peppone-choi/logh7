@@ -241,6 +241,11 @@ class CharacterCreation(private val file: Path? = null, private val clock: Clock
     @Synchronized fun applicationSelection(account:String):CountrySelection? {resolveLottery();return applicationSelections[account]}
     fun hasEditedCandidates()=publishedOriginals.current().isNotEmpty()
     internal fun canRegisterIn(account: String, country: CountryId?): Boolean = replacementCountryAllowed(account, country)
+    /** A winner enters in the chosen country; only a selection-free application uses the hero's native side. */
+    private fun originalAdmissible(account: String, selection: CountrySelection?, character: CharacterMessages.Generate): Boolean {
+        val country = selection?.country ?: CountryId(character.power)
+        return !countryEliminated(country) && canRegisterIn(account, country)
+    }
     @Synchronized fun candidates(account: String, selection: CountrySelection? = null): List<OriginalCharacterMessages.Candidate> {
         resolveLottery()
         if (account in registered || account in pending) return emptyList()
@@ -254,7 +259,7 @@ class CharacterCreation(private val file: Path? = null, private val clock: Clock
             val id=candidate.character.id
             val country=edits[id]?.country
             candidate.minimumFame<=currentFame && id !in unavailable &&
-                canRegisterIn(account, country ?: CountryId(candidate.character.power)) &&
+                originalAdmissible(account, selected, candidate.character) &&
                 (selected==null || candidate.character.power==selected.creationPower) &&
                 (country==null || country==selected?.country || id in accepted)
         }.map {it.copy(character=KoreanDisplayNames.original(it.character))}
@@ -303,9 +308,7 @@ class CharacterCreation(private val file: Path? = null, private val clock: Clock
             val selection=applicationSelections[account]
             // A winner whom admission would refuse for its country would hold the original all session without ever entering.
             val id = applications.getValue(account).firstOrNull { it !in unavailable &&
-                (selection?.country ?: CountryId(roster.getValue(it).character.power)).let { country ->
-                    !countryEliminated(country) && canRegisterIn(account, country)
-                } } ?: continue
+                originalAdmissible(account, selection, roster.getValue(it).character) } ?: continue
             val character=roster.getValue(id).character
             val style=selection?.shipStyle ?: styles.getValue(character.power)
             // The hero keeps its own model unless the chosen style differs; then the same-type model of that style.
