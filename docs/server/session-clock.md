@@ -38,7 +38,7 @@
 
 ## 종료·재시작과 캐릭터 저장 세대
 
-종료 후 `session.restart_delay_real_millis`(기본 실 60초)가 지나면 자동 재시작한다. localhost 운영 API `POST /session/restart`는 종료된 세션을 즉시 재시작하며 실행 중이면 HTTP 409다. 지연 값은 원 서비스 수치가 아닌 로컬 정책이다. 엔진이 먼저 세대 표식을 원자적으로 저장하고 성공한 뒤 새 상태를 공개한다. 저장 실패 시 이전 종료 상태를 유지한다.
+종료 후 `session.restart_delay_real_millis`(기본 실 60초)가 지나면 자동 재시작한다. localhost 운영 API `POST /session/restart`는 종료된 세션을 즉시 재시작하며 실행 중이면 HTTP 409다. 지연 값은 원 서비스 수치가 아닌 로컬 정책이다. 엔진이 먼저 세대 표식을 원자적으로 저장하고 성공한 뒤 새 상태를 공개한다. 저장 실패 시 이전 종료 상태를 유지한다. 서버가 종료된 세션으로 기동했으면 게이트웨이가 명성과 이월을 다시 확인하기 전까지 수동 재시작도 409로 거절한다.
 
 운영 상태 변경 POST(`/commands/probe`, `/session/restart`)에는 `LOGH7_OPS_AUDIT_FILE`로 지정한 쓰기 가능한 감사 파일과 `X-LOGH7-Operator` 헤더(`[A-Za-z0-9._-]{1,64}`)가 필요하다. 파일 미설정 또는 REQUESTED 기록 실패는 503으로 큐 제출 전에 거절하며, 헤더 오류는 400이다(미설정 검사가 먼저다). 헤더는 자기 신고 식별자이지 인증이 아니며 유일한 접근 통제는 `127.0.0.1` 바인딩이다. 감사 파일은 append-only JSONL이고 각 REQUESTED/RESULT 행을 fsync한다. REQUESTED에는 원격 주소, RESULT에는 QUEUED/RESTARTED/CONFLICT/FAILED 결과가 남으며 같은 requestId로 연결한다. 결과 기록 실패는 500으로 알리지만 롤백하지 않는다. queued/restarted/conflict와 실패 시 적용 여부 미확정(outcome unknown)을 구분하므로 500을 보고 재시작을 무조건 재시도하지 말고 REQUESTED와 세션 상태를 확인한다. GET `/health`, `/snapshot`은 헤더 없이 기존대로 동작한다. 컨테이너 구성은 이번 변경에 포함하지 않아 별도 감사 파일 설정 전 POST는 503이다. 로그 회전·백업 및 인증/RBAC는 후속 범위다.
 

@@ -166,6 +166,76 @@ class WorldTerritoryTest {
         assertTrue(store.actions[0] is SessionAction.Advance)
         assertTrue(store.actions[1] is SessionAction.CountryTerritory)
     }
+    @Test fun capitalsLostInTheSameSettlementEndOnceWithoutAnInventedWinner()=runBlocking {
+        val initial=stocks()
+        val crossed=capture(initial,1004).let {it.copy(bases=it.bases+
+            (1000 to it.bases.getValue(1000).copy(owner=Allegiance.fromLegacy(3))))}
+        val store=SessionStore(rules);val events=mutableListOf<WorldEvent>()
+        val engine=WorldEngine(this,rules,ticking=false,durability=store,galaxy=galaxy,stockStore=StockStore(crossed),onEvent=events::add)
+        engine.submit(WorldCommand.AdvanceTo(0));engine.submit(WorldCommand.AdvanceTo(1000));engine.drainAndClose()
+        val end=events.filterIsInstance<WorldEvent.Ended>().single().end
+        assertEquals(EndReason.CAPITAL_CAPTURED,end.reason)
+        assertEquals(setOf(CountryId(2),CountryId(3)),end.affectedCountries)
+        assertEquals(emptySet<CountryId>(),end.remainingCountries)
+        val result=assertNotNull(engine.snapshot().result)
+        assertTrue(result.countries.values.all {it.grade==SessionGrade.UNRESOLVED})
+        assertEquals(1,store.actions.filterIsInstance<SessionAction.CountryTerritory>().size)
+    }
+    @Test fun aCapitalStillBesiegedAtTheDeadlineKeepsTheTimeLimitResult()=runBlocking {
+        val short=rules.copy(end=rules.start.copy(day=rules.start.day+1))
+        val troop=ActiveGroundUnits(listOf(ActiveGroundUnit(1,UnitStack(0),base=1004)))
+        val outfit=OutfitStock(1,2,OutfitKind.GROUND,1000,101,units=UnitInventory(troops=troop.quantities()),activeGround=troop)
+        val inventory=StockStore(stocks().copy(outfits=mapOf(1 to outfit),
+            warehouses=mapOf(101 to OutfitWarehouse(101,2,OutfitKind.PATROL,1000)),nextShipId=2))
+        val events=mutableListOf<WorldEvent>()
+        val engine=WorldEngine(this,short,ticking=false,durability=SessionStore(short),galaxy=galaxy,stockStore=inventory,
+            worldStateCommitter=WorldStateCommitter {_,next->inventory.value=checkNotNull(next)},onEvent=events::add)
+        val finish=86_400_000L/short.speed
+        // The ground is clear, so the next ordinary settlement would take the capital; the deadline arrives in the same one.
+        engine.submit(WorldCommand.AdvanceTo(finish));engine.submit(WorldCommand.AdvanceTo(finish+1000));engine.drainAndClose()
+        assertEquals(EndReason.TIME_LIMIT,events.filterIsInstance<WorldEvent.Ended>().single().end.reason)
+        assertEquals(3,inventory.value.bases.getValue(1004).power)
+        assertEquals(EndReason.TIME_LIMIT,assertNotNull(engine.snapshot().result).end.reason)
+    }
+    @Test fun unfinishedBattleClocksDoNotSpinTheEndedWorldBeforeItsRestart()=runBlocking {
+        // The five-second exchange comes due on the deadline itself: the session ends first and the exchange never runs.
+        val quick=rules.copy(restartDelayRealMillis=1500,end=rules.start.copy(minute=rules.start.minute+2))
+        val enemy=ActiveGroundUnits(listOf(ActiveGroundUnit(1,UnitStack(4),base=1001)))
+        val own=ActiveGroundUnits(listOf(ActiveGroundUnit(2,UnitStack(0),base=1001)))
+        fun ground(id:Int,power:Int,base:Int,troops:ActiveGroundUnits)=OutfitStock(id,power,OutfitKind.GROUND,base,100+id,
+            units=UnitInventory(troops=troops.quantities()),activeGround=troops)
+        val inventory=StockStore(stocks().copy(outfits=mapOf(1 to ground(1,3,1005,enemy),2 to ground(2,2,1000,own)),
+            warehouses=mapOf(101 to OutfitWarehouse(101,3,OutfitKind.PATROL,1005),102 to OutfitWarehouse(102,2,OutfitKind.PATROL,1000)),
+            nextShipId=3,groundBattles=mapOf(1001 to quick.endSeconds-5*quick.speed)))
+        val store=SessionStore(quick)
+        val job=CoroutineScope(SupervisorJob()+Dispatchers.Default)
+        val restarted=CompletableDeferred<Unit>()
+        val engine=WorldEngine(job,quick,durability=store,galaxy=galaxy,stockStore=inventory,
+            worldStateCommitter=WorldStateCommitter {_,next->inventory.value=checkNotNull(next)},
+            onEvent={if(it is WorldEvent.Restarted)restarted.complete(Unit)})
+        try {withTimeout(30_000) {restarted.await()}} finally {engine.drainAndClose();job.cancel()}
+        // Each ended tick is a durable journal commit, so only the regular interval may pass before the restart.
+        val finish=(quick.endSeconds-quick.startSeconds)*1000/quick.speed
+        val ticks=store.actions.filterIsInstance<SessionAction.Advance>().map {it.elapsed}.filter {it>=finish}
+        val waiting=ticks.count {it<ticks.first()+1500}
+        assertTrue(waiting<=1500/minOf(quick.strategyTickRealMillis,quick.tacticsTickRealMillis)+2,"$waiting ended ticks")
+    }
+    @Test fun anEndedWorldRefusesARestartUntilItsAwardsCanBeReplayed()=runBlocking {
+        val store=SessionStore(rules)
+        val first=WorldEngine(this,rules,ticking=false,durability=store,galaxy=galaxy,stockStore=StockStore(capture(stocks(),1004)))
+        first.submit(WorldCommand.AdvanceTo(0));first.drainAndClose()
+        assertNotNull(store.value.session.ended)
+        val engine=WorldEngine(this,rules,ticking=false,durability=store,galaxy=galaxy,stockStore=StockStore(capture(stocks(),1004)),
+            awaitIdentities=true)
+        suspend fun restart()=CompletableDeferred<Boolean>().also {engine.submit(WorldCommand.RequestRestart(it))}.await()
+        assertFalse(restart())
+        engine.submit(WorldCommand.Restart);engine.submit(WorldCommand.AdvanceTo(rules.restartDelayRealMillis))
+        assertFalse(restart())
+        assertEquals(1,store.value.session.generation)
+        engine.provideIdentities {emptyList()}
+        assertTrue(restart());engine.drainAndClose()
+        assertEquals(2,store.value.session.generation)
+    }
     @Test fun inMemorySessionUsesTheSameTerritoryRuleAndRestartDelay()=runBlocking {
         val engine=WorldEngine(this,rules,ticking=false,galaxy=galaxy,stockStore=StockStore(capture(stocks(),1005)))
         val join=CompletableDeferred<Admission>()

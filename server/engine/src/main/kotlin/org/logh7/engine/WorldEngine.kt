@@ -763,6 +763,12 @@ class WorldEngine(scope: CoroutineScope, private val rules: SessionRules = Sessi
 
     private fun scheduleDeadline(snapshot:WorldSnapshot) {
         val session=durableState?.session ?: simulation.exportState()
+        // The ended clock stands still, so unfinished battle deadlines would re-arm immediate ticks until the restart.
+        if(session.ended!=null) {
+            tacticalTickAt.set(null)
+            tickPulse.trySend(Unit)
+            return
+        }
         val personal=snapshot.navigators.values.asSequence().filter {it.generation==session.generation && it.cpPaused && it.baseId==0 && it.hull!=null}
             .mapNotNull {it.motion?.takeIf {m->m.grid==it.grid}}
         val ships=snapshot.planetStocks?.takeIf {it.generation==session.generation}?.outfits?.values.orEmpty().asSequence()
@@ -893,6 +899,12 @@ class WorldEngine(scope: CoroutineScope, private val rules: SessionRules = Sessi
                 maxOf(durableState?.elapsed ?: elapsed,if(ticking)Math.addExact(initialElapsed,monotonicMillis()-origin)
                     else durableState?.elapsed ?: elapsed)) else queued.command
             if(command is WorldCommand.AdvanceTo && awaitIdentities && production!=null && production.identities==null)continue
+            // Until the gateway has replayed an ended session's awards and carry-over, the next generation must not replace it.
+            if((command is WorldCommand.RequestRestart || command==WorldCommand.Restart) && awaitIdentities &&
+                production!=null && production.identities==null) {
+                if(command is WorldCommand.RequestRestart)command.result.complete(false)
+                continue
+            }
             if (command is WorldCommand.Join && command.characterId != null) {
                 val generation = (durableState?.session ?: simulation.exportState()).generation
                 val deleted = production?.snapshot(generation)?.deletedCharacters?.get(command.account).orEmpty()
