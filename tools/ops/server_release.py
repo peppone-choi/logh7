@@ -271,9 +271,13 @@ def player_state_problems(classes: dict[str, bytes], accounts: Path | None, acco
             sanctions = path.with_name(path.name + ".sanctions")
             if sanctions.is_file() and ACCOUNT_SANCTIONS not in classes:
                 try:
-                    ends = [int(end) for name, end in java_properties(sanctions.read_text(encoding="utf-8")).items()
-                            if not name.startswith("@")]
-                except (OSError, ValueError):
+                    text = sanctions.read_text(encoding="utf-8")
+                    entries = java_properties(text)
+                    # The same damage that stops the server (AccountSanctions.load) must not read as "none running".
+                    if not text.endswith("\n") or int(entries.pop("@count")) != len(entries):
+                        raise ValueError("damaged sanctions")
+                    ends = [int(end) for end in entries.values()]
+                except (OSError, ValueError, KeyError):
                     problems.append(f"unreadable player state file: {sanctions}")
                 else:
                     if any(end > time.time() * 1000 for end in ends):

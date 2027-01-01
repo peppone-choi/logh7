@@ -13,9 +13,9 @@ internal fun startPlayerRegistration(port: Int, accounts: FileAccounts, nanoTime
     inquiries: PlayerInquiries? = null, launcherFailures: LauncherFailures? = null): AutoCloseable {
     val server = HttpServer.create(InetSocketAddress("127.0.0.1", port), 16)
     val registrations = PortalAttempts(nanoTime)
-    val changes = PortalAttempts(nanoTime)
+    /** Every route that checks the current password shares this limit, so none adds guesses. */
+    val passwordChecks = PortalAttempts(nanoTime)
     val resets = PortalAttempts(nanoTime)
-    val inquiryAttempts = PortalAttempts(nanoTime)
     val launcherReports = PortalAttempts(nanoTime, LauncherFailures.MAX_PER_MINUTE, LauncherFailures.MAX_PER_MINUTE)
     fun route(path: String, handle: (HttpExchange) -> Pair<Int, String>) = server.createContext(path) { exchange ->
         exchange.use {
@@ -53,7 +53,7 @@ internal fun startPlayerRegistration(port: Int, accounts: FileAccounts, nanoTime
         when {
             !FileAccounts.validPassword(newPassword) -> 422 to "invalid_password"
             !FileAccounts.validName(account) || !FileAccounts.validPassword(currentPassword) -> 401 to "invalid_credentials"
-            !changes.allow(account) -> 429 to "retry_later"
+            !passwordChecks.allow(account) -> 429 to "retry_later"
             accounts.changePassword(account, currentPassword, newPassword) -> 200 to "changed"
             else -> 401 to "invalid_credentials"
         }
@@ -63,7 +63,7 @@ internal fun startPlayerRegistration(port: Int, accounts: FileAccounts, nanoTime
         val password = values.getValue("currentPassword")
         when {
             !FileAccounts.validName(account) || !FileAccounts.validPassword(password) -> 401 to "invalid_credentials"
-            !changes.allow(account) -> 429 to "retry_later"
+            !passwordChecks.allow(account) -> 429 to "retry_later"
             else -> accounts.issueRecoveryCode(account, password)?.let { 201 to "code:$it" } ?: (401 to "invalid_credentials")
         }
     } }
@@ -91,7 +91,7 @@ internal fun startPlayerRegistration(port: Int, accounts: FileAccounts, nanoTime
                 body.isEmpty() || body.length > PlayerInquiries.MAX_TEXT -> 422 to "invalid_body"
                 launcherError.length > PlayerInquiries.MAX_TEXT -> 422 to "invalid_launcher_error"
                 !FileAccounts.validName(account) || !FileAccounts.validPassword(password) -> 401 to "invalid_credentials"
-                !inquiryAttempts.allow(account) -> 429 to "retry_later"
+                !passwordChecks.allow(account) -> 429 to "retry_later"
                 !accounts.verifyPassword(account, password) -> 401 to "invalid_credentials"
                 else -> when (val result = inquiries.submit(account, category, body, launcherError)) {
                     is PlayerInquiries.Submission.Received -> 201 to "received:${result.id}"

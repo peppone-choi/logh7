@@ -400,6 +400,10 @@ class ServerReleaseTest(unittest.TestCase):
         self.tool("activate", "new", *options)
         with self.assertRaisesRegex(SystemExit, "running account sanctions"):
             self.tool("rollback", *options)
+        for damaged in ("", "@count=1\n", "suspend.test=1\n", "@count=1\nsuspend.test=1"):
+            sanctions.write_text(damaged, encoding="utf-8")
+            with self.assertRaisesRegex(SystemExit, "unreadable player state file"):
+                self.tool("rollback", *options)
         sanctions.write_text("@count=1\nsuspend.test=1\n", encoding="utf-8")
         self.tool("rollback", *options)
 
