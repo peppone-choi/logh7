@@ -75,6 +75,10 @@ class OccupationPresenceTest {
         assertTrue(messages(1,0x0356).isNotEmpty())
         assertContentEquals(BootstrapMessages.changedCharacter(people[2],far.pcp,far.mcp,far.spotId,far.spotOwner,0),
             messages(2,0x0356).single())
+        // The battlefield learns who was expelled, not the enemy's CP. The same country still reads it.
+        val expelledRecord=messages(0,0x0323).last {ByteBuffer.wrap(it).getInt(6)==10001}
+        assertContentEquals(if(winnerCountry==loserCountry)BootstrapMessages.character(people[1],700,500)
+            else BootstrapMessages.character(people[1],0,0),expelledRecord)
         assertTrue(messages(2,0x0b0b).isEmpty())
         assertEquals(occupationLine,notice(messages(0,0x0f1d).single()))
         assertTrue(messages(1,0x0f1d).isEmpty());assertTrue(messages(2,0x0f1d).isEmpty())
@@ -91,6 +95,7 @@ class OccupationPresenceTest {
             .initialize {c,_->if(c.power==2)listOf(preserved) else emptyList()}
         assertContentEquals(BootstrapMessages.character(people[0],winner.pcp,winner.mcp,
             winner.spotId,winner.spotOwner,winner.returnBase,listOf(preserved)),initialized.first())
+        assertContentEquals(expelledRecord,initialized[1])
         packets.forEach {it.clear()};deliver(event.copy(recipients=mapOf(10000 to "obsolete")))
         assertTrue(packets.all {it.isEmpty()})
         // The occupation update refreshes presence first, so it must deliver the final tactical exit itself.

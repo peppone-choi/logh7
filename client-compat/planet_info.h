@@ -29,7 +29,7 @@ static struct PlanetInformation {
     bool directoryVisible, directoryLocal, tactical;
     unsigned directoryRows[350], directoryCount, directoryPage;
     ULONGLONG directorySentAt;
-    bool conditionsReady, warehouseReady, displayed, timeoutShown, detailOpen;
+    bool conditionsReady, warehouseReady, warehouseStale, displayed, timeoutShown, detailOpen;
     ULONGLONG requestedAt, acceptAfter;
     BYTE condition[0x180], warehouse[0x300];
 } planetInformation = {};
@@ -92,7 +92,7 @@ static void requestPlanetInformation() {
     resetFacilityGuide();
     stopPlanetUnits();
     auto& info = planetInformation;
-    info.conditionsReady = info.warehouseReady = info.placesReady = info.displayed = false;
+    info.conditionsReady = info.warehouseReady = info.warehouseStale = info.placesReady = info.displayed = false;
     info.places = {};
     info.governor={};info.garrison={};
     planetOfficeWire.abandon();
@@ -139,9 +139,12 @@ static void __cdecl receivedPlanetConditions(void* world) {
     }
     if (!info.count) return;
     auto record = logh::findPlanetCondition(static_cast<BYTE*>(world) + 0x3facf4, info.ids[info.index], info.grid);
-    // Occupied while open: drop the former owner's officers and ask again from the menu frame.
+    // Occupied while open: drop the former owner's officers and stock and ask again from the menu frame.
     if (record && info.conditionsReady && logh::planetOwnerChanged(info.condition,record)) {
         info.governor={};info.garrison={};planetOfficeWire.abandon();
+        info.warehouseReady=false;info.warehouseStale=true;info.timeoutShown=false;
+        memset(info.warehouse,0,sizeof(info.warehouse));
+        if (planetWindowTab==2) info.page=0;
         info.requestedAt=GetTickCount64();
     }
     if (record) { memcpy(info.condition, record, sizeof(info.condition)); info.conditionsReady = true; info.displayed = false; }
@@ -247,6 +250,13 @@ static void showPlanetInformation() {
 }
 static unsigned planetCountrySeen=0;
 
+static void updatePlanetWarehouse() {
+    auto& info=planetInformation;
+    if (!info.warehouseStale || !info.count) return;
+    info.warehouseStale=false;
+    unsigned warehouse[]={info.ids[info.index],0};
+    reinterpret_cast<unsigned(__thiscall*)(void*,char,unsigned,const void*)>(0x4b78a0)(info.world,0,0x17,warehouse);
+}
 static void updatePlanetGovernor() {
     auto& info=planetInformation;
     if (!info.conditionsReady) return;
@@ -371,6 +381,7 @@ static int __cdecl planetInfoMenu(void* gui) {
                 if (info.popup && !info.displayed) showPlanetInformation();
                 return -1;
             }
+            updatePlanetWarehouse();
             updatePlanetGovernor();
             if (pollHomeReportGate()) info.displayed=false;
             if (planetReportView) {

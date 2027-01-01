@@ -1,6 +1,7 @@
 package org.logh7.gateway
 
 import org.logh7.engine.*
+import org.logh7.protocol.BootstrapMessages
 import org.logh7.protocol.CharacterMessages
 
 /** One current personnel view for login, observers and tactical reconnect. Author: Peppone Choi. */
@@ -14,6 +15,14 @@ internal object WorldCharacters {
     /** Funds, AI switches and ability experience are personal; a person of another country sees the record without them. */
     fun publicRecord(character:CharacterMessages.Generate)=
         character.copy(money=0,ai=List(6){0},experience=List(8){0})
+    /** The 0323 record of [player] as [viewer] may read it: another actual country sees no CP or return base either. */
+    fun record(character:CharacterMessages.Generate,player:Navigator,viewer:Navigator,
+        offices:List<BootstrapMessages.OfficeCard>):ByteArray {
+        val friendly=viewer.characterId==player.characterId || viewer.country!=null && viewer.country==player.country
+        return BootstrapMessages.character(if(friendly)character else publicRecord(character),if(friendly)player.pcp else 0,
+            if(friendly)player.mcp else 0,player.spotId,player.spotOwner,if(friendly)player.returnBase else 0,offices,
+            politicianCardForWire(character,player))
+    }
 
     /** A world checkpoint is authoritative after admission/defection. Match account, character and
      * generation so an old navigator can never supply a newly registered character's membership. */

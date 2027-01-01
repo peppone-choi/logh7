@@ -345,6 +345,8 @@ class GameExchange(
             .singleOrNull {it.character.id.toInt()==id}?.character
         return data?.let {WorldCharacters.view(it,snapshot)}
     }
+    /** The identity a person in sight shows while infiltrating; null when the person shows its own. */
+    private fun forgedCharacter(player:org.logh7.engine.Navigator?)=player?.let {presence?.disguise?.invoke(it)}?.character
     private fun currentCharacter(account:String):CharacterMessages.Generate? = characters.character(account)?.let {
         WorldCharacters.view(it,navigation?.snapshot())
     }
@@ -1908,8 +1910,10 @@ class GameExchange(
                         val profiles=(WorldCharacters.profiles(characters.profiles(),snapshot).values+
                             WorldCharacters.governmentProfiles(snapshot)).associateBy {it.character.id.toInt()}
                         val viewer=profiles[actor.id.toInt()];val subject=profiles[id]
+                        val forged=if(WorldCharacters.mayReadPrivateDetail(viewer,subject))null else presence?.forgedDetail(connection,id)
                         // A listed candidate can defect or be deleted before the click; refuse without closing the session.
-                        if(target==null || !WorldCharacters.mayReadPrivateDetail(viewer,subject))
+                        if(forged!=null)BootstrapMessages.character(forged,0,0)
+                        else if(target==null || !WorldCharacters.mayReadPrivateDetail(viewer,subject))
                             ChatMessages.invalidCommand(opcode,"[인물 조회] 소속이 다르거나 없는 인물은 상세 정보를 볼 수 없습니다.")
                         else {
                             val country=WorldCharacters.friendlyCountry(viewer,subject)
@@ -2533,10 +2537,11 @@ class GameExchange(
                                             val here=players.values.filter {it.generation==me.generation && it.characterId!=me.characterId &&
                                                 !org.logh7.engine.BattleDeath.deceased(inventory,it.characterId) &&
                                                 it.characterId>query.target && me.spotId!=0 && it.grid==me.grid && it.baseId==me.baseId &&
-                                                it.spotId==me.spotId && it.spotOwner==me.spotOwner}.map {it.characterId}.toSet()
+                                                it.spotId==me.spotId && it.spotOwner==me.spotOwner}.associateBy {it.characterId}
                                             return@thenApply org.logh7.protocol.StrategyActionMessages.selections(query,
                                                 characters.registeredCharacters().filter {it.id.toInt() in here}.map {currentCharacterById(it.id.toInt()) ?: it}
-                                                    .sortedBy {it.id}.take(200).map {org.logh7.protocol.StrategyActionMessages.Selection(it.id.toInt(),it.surname,it.rank)})
+                                                    .sortedBy {it.id}.take(200).map {forgedCharacter(here[it.id.toInt()]) ?: it}
+                                                    .map {org.logh7.protocol.StrategyActionMessages.Selection(it.id.toInt(),it.surname,it.rank)})
                                         }
                                         if(query.command in 10..13) {
                                             // 会談/談話 directory: same-side people stationed at the requester's base (online or not).
@@ -2687,8 +2692,13 @@ class GameExchange(
                                                 else -> people.filter {p->justice.detentions[p.id.toInt()]?.let {!it.severe}==true &&
                                                     org.logh7.engine.Justice.judges(query.card,rankOf(p.id.toInt(),p.rank))}
                                             }.sortedBy {it.id}.take(200)
-                                            return@thenApply org.logh7.protocol.StrategyActionMessages.selections(query,rows.map {
-                                                org.logh7.protocol.StrategyActionMessages.Selection(it.id.toInt(),it.surname,minOf(20,rankOf(it.id.toInt(),it.rank)))})
+                                            // Raid and watch pick from the people in sight, so they name the identity the room shows.
+                                            val inSight=if(query.command in setOf(org.logh7.engine.Justice.RAID,org.logh7.engine.Justice.WATCH))
+                                                snapshot?.navigators.orEmpty().values.associateBy {it.characterId} else emptyMap()
+                                            return@thenApply org.logh7.protocol.StrategyActionMessages.selections(query,rows.map {row->
+                                                forgedCharacter(inSight[row.id.toInt()])?.let {org.logh7.protocol.StrategyActionMessages.Selection(
+                                                    it.id.toInt(),it.surname,it.rank)} ?:
+                                                org.logh7.protocol.StrategyActionMessages.Selection(row.id.toInt(),row.surname,minOf(20,rankOf(row.id.toInt(),row.rank)))})
                                         }
                                         if(query.command==org.logh7.engine.ProposalActions.OPEN) {
                                             val me=checkNotNull(navigation?.snapshot()?.navigators?.get(identity.account))
