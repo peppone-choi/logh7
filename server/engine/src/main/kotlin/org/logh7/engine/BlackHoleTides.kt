@@ -50,6 +50,9 @@ object BlackHoleTides {
         if (atEdge(edge, pose.position) || now > 0xffffffffL || !(velocity > 0f)) return null
         return TacticalMotion(motion.grid, now, pose, velocity, pose.direction, listOf(edge), parallel = true, waitSeconds = 0)
     }
+    /** Whether [motion] is the pull started by [drift] rather than an ordered move. */
+    fun drifting(galaxy: Galaxy, motion: TacticalMotion) =
+        motion.parallel && motion.velocity > 0f && motion.waypoints.singleOrNull()?.let { it == edge(galaxy, motion.grid) } == true
     /** Removes [percent]% (rounded down) of every active ship unit, doubled for a unit held at the field edge
      * ([seconds] given); units below 100 boats lose nothing. */
     fun loss(outfit: OutfitStock, percent: Int, galaxy: Galaxy? = null, seconds: Long? = null): OutfitStock {

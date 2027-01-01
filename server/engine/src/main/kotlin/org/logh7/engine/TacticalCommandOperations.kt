@@ -493,7 +493,9 @@ internal object TacticalCommandOperations {
                     val at=pose(wing.target,wing.grid,now,players,stocks,g) ?: return
                     val maximum=p?.let {(it.energy ?: TacticalEnergy.ZERO).values[0]/100f*(if(m.parallel)0.5f else 1f)}
                     val restored=if(m.completedWaypoints(now)==m.waypoints.size)0f
-                    else minOf(wing.slowVelocity,maximum ?: wing.slowVelocity)
+                    // The wing slowed an earlier order; a drift begun since then never had that speed.
+                    else minOf(wing.slowVelocity,maximum ?: wing.slowVelocity,
+                        if(BlackHoleTides.drifting(g,m))BlackHoleTides.DRIFT_VELOCITY else 1f)
                     updateWingTargetMotion(wing,m.copy(acceptedAt=now,origin=at,velocity=restored,
                         waypoints=m.remaining(now),reportedWaypoints=0,waitSeconds=(m.startsAt-now).coerceAtLeast(0)))
                 }

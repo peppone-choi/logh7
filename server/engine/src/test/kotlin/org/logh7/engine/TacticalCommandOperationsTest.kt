@@ -411,6 +411,27 @@ class TacticalCommandOperationsTest {
             }
         }
     }
+    @Test fun aWithdrawnWingNeverSpeedsUpTheDriftThatBeganAfterTheSlowedMove() {
+        // Grid 2488 is row 24, column 88; the black hole lies just beside it.
+        val world=Galaxy(galaxy.systems,galaxy.bases,galaxy.starts,
+            terrain=List(50) {y->(0 until 100).joinToString("") {x->if(y==24 && x==89)"B" else "."}})
+        val s=state()
+        val drift=assertNotNull(BlackHoleTides.drift(world,motion(0f,.8f).copy(turnRate=1f),now))
+        assertTrue(BlackHoleTides.drifting(world,drift))
+        val fleet=s.stocks.outfits.getValue(1)
+        val ships=ActiveShipUnits(fleet.activeShips!!.values.map {
+            if(it.id==2)it.copy(tactical=it.tactical!!.copy(motion=drift)) else it})
+        // The wing's commander is gone, so the next settlement withdraws it.
+        s.stocks=s.stocks.copy(outfits=s.stocks.outfits+(1 to fleet.copy(activeShips=ships)),
+            tacticalCommands=s.stocks.tacticalCommands.copy(air=mapOf(99 to TacticalAirWing(10002,2488,99,2,1,now+100,1f))))
+        val nav=Navigation(world,s.nav,NavigationPolicy(),clockScale=1)
+        val production=PlanetProduction(world,s.stock,rules.startSeconds,PlanetProductionPolicy()).also {it.settle(1,now)}
+        TacticalCombat.settle(session.copy(gameMillis=(now+1)*1000),world,nav,production,s.commit,scale=1)
+        assertTrue(s.stocks.tacticalCommands.air.isEmpty())
+        val after=s.stocks.outfits.getValue(1).activeShips!!.values.single {it.id==2}.tactical!!.motion
+        assertEquals(BlackHoleTides.DRIFT_VELOCITY,after.velocity)
+        assertEquals(drift.waypoints,after.waypoints)
+    }
     @Test fun cdAirButtonInterceptAtAHostileUnitBecomesTheAntiShipLaunch() {
         // CD air button sends kind 0 only; a hostile target means the anti-ship attack.
         val s=state();val r=run(s);assertNotNull(accept(r,TacticalCommand(0x40e,listOf(1),kind=0,target=99)).player)
