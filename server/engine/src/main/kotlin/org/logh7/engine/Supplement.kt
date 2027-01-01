@@ -100,7 +100,7 @@ internal object Supplement {
             troops=crew.moved,supplies=r.supplies,maxCrew=required)
         val payment=CpPayment.charge(CpBalance(p.pcp.toLong(),p.mcp.toLong()),COST.toLong(),CpPool.MCP)
         if(payment !is PaymentResult.Paid)return reject(LogisticsRejection.CP)
-        return SupplementResult(p.paidWith(payment.balance),
+        return SupplementResult(p.paidWith(payment),
             next,changed=true,troops=crew.moved,supplies=r.supplies,maxCrew=required)
     }
 }

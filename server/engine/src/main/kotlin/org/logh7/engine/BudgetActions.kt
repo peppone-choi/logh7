@@ -105,7 +105,7 @@ object BudgetActions {
         if(i.command==16)next=next.copy(budget=next.budget.copy(remittanceRates=next.budget.remittanceRates+(baseId to r.rate)))
         else next=next.copy(nationalTreasuries=next.nationalTreasuries+(country to national-q.amount),
             bases=next.bases+(baseId to b.copy(treasury=b.treasury+q.amount)))
-        return BudgetResult(p.paidWith(paid.balance),next,changed=true,
+        return BudgetResult(p.paidWith(paid),next,changed=true,
             view=BudgetView(baseId,country,next.nationalTreasuries[country] ?: 0,next.bases.getValue(baseId).treasury,
                 rate(next,baseId,defaultRate),completed))
     }

@@ -170,7 +170,7 @@ object SuccessionActions {
         val pool=if(i.command==DESIGNATE)CpPool.MCP else CpPool.PCP
         val paid=CpPayment.charge(CpBalance(p.pcp.toLong(),p.mcp.toLong()),cost,pool)
         if(paid !is PaymentResult.Paid)return reject(SocialRejection.CP)
-        val payer=p.paidWith(paid.balance)
+        val payer=p.paidWith(paid)
         if(i.command==DESIGNATE)
             return SocialResult(payer,s.copy(social=s.social.copy(succession=s.social.succession.with(own,state.copy(heir=i.target)))),changed=true,outcome=1,found=i.target)
         // 継承拒否: the claimant's own base and fiefs rise with it.

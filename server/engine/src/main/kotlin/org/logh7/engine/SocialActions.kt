@@ -132,7 +132,7 @@ object SocialActions {
             bases=s.bases+(base.baseId to base.copy(economy=economy.copy(approval=approval))),
             social=s.social.copy(nextId=receipt.id+1,speeches=speeches,speakers=s.social.speakers+(i.characterId to receipt.nextAt),
                 squares=s.social.squares+(base.baseId to receipt.nextAt)))
-        return SocialResult(p.paidWith(paid.balance),next,changed=true,
+        return SocialResult(p.paidWith(paid),next,changed=true,
             view=SocialView(next.social.nextId,base.baseId,influence,approval,DAY,receipt))
     }
 }

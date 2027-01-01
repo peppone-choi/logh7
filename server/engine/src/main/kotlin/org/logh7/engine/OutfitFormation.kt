@@ -131,7 +131,7 @@ object OutfitFormationPolicy {
                 GridEntry(Camp.of(p),count.toInt(),false))!=GridEntryVerdict.ALLOWED)return reject(StrategyActionRejection.MAXIMUM)
         val paid=CpPayment.charge(CpBalance(p.pcp.toLong(),p.mcp.toLong()),320,CpPool.MCP)
         if(paid !is PaymentResult.Paid)return reject(StrategyActionRejection.CP)
-        return OutfitFormationResult(p.paidWith(paid.balance),prepared,
+        return OutfitFormationResult(p.paidWith(paid),prepared,
             changed=true,outfit=id,base=r.base,crew=needed.toInt())
     }
     internal fun dissolve(galaxy:Galaxy,r:OutfitFormationRequest,p:Navigator,stocks:PlanetStocks):OutfitFormationResult {
@@ -192,7 +192,7 @@ object OutfitFormationPolicy {
             outfitSequence=ids,deploymentInitialized=true)
         val paid=CpPayment.charge(CpBalance(p.pcp.toLong(),p.mcp.toLong()),160,CpPool.MCP)
         if(paid !is PaymentResult.Paid)return reject(StrategyActionRejection.CP)
-        return OutfitFormationResult(p.paidWith(paid.balance),next,
+        return OutfitFormationResult(p.paidWith(paid),next,
             changed=true,outfit=outfit.id,base=r.base,affected=affected)
     }
 }

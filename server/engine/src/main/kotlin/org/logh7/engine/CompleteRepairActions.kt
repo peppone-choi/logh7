@@ -64,12 +64,12 @@ internal object CompleteRepairActions {
         if(r.base!=0 && (r.base!=supplies || r.argument!=(if(cp==CpPool.MCP)1 else 2)))
             return reject(StrategyActionRejection.QUOTE_CHANGED)
         if(outfit==null)return StrategyActionResult(p.copy(hull=checkNotNull(p.hull).copy(hp=100),supplies=0)
-            .paidWith(paid.balance),stocks,changed=true)
+            .paidWith(paid),stocks,changed=true)
         val repaired=outfit.copy(activeShips=ActiveShipUnits(ships.map {if(outfit.guard!=null)it else it.copy(damaged=0)}),supplies=0)
         val emptyCargo=if(ships.isEmpty())repaired else OutfitSupplies.withBalances(repaired,ships.associate {it.id to 0})
         val next=stocks.copy(outfits=stocks.outfits+(outfit.id to emptyCargo))
         val updates=nearby.mapValues {(_,member)->member.hull?.let {member.copy(hull=it.copy(hp=100))} ?: member}
-        return StrategyActionResult(updates.getValue(r.account).paidWith(paid.balance),next,
+        return StrategyActionResult(updates.getValue(r.account).paidWith(paid),next,
             changed=true,navigators=updates-r.account)
     }
 }

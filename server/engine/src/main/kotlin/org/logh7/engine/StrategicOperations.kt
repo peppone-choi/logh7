@@ -151,7 +151,7 @@ internal object StrategicOperations {
         val paid=CpPayment.charge(CpBalance(p.pcp.toLong(),p.mcp.toLong()),cost,CpPool.MCP)
         if(paid !is PaymentResult.Paid)return reject(StrategyActionRejection.CP)
         val next=stocks.copy(strategic=stocks.strategic.copy(operations=plans))
-        return StrategyActionResult(p.paidWith(paid.balance),next,changed=true)
+        return StrategyActionResult(p.paidWith(paid),next,changed=true)
     }
     fun startReachedSweeps(stocks: PlanetStocks, seconds: Long, navigators: Collection<Navigator>,
         eliminated: Set<CountryId>): PlanetStocks {

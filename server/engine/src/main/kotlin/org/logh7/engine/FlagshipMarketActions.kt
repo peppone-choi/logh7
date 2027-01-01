@@ -120,7 +120,7 @@ internal object FlagshipMarketActions {
         }
         val paid=CpPayment.charge(CpBalance(p.pcp.toLong(),p.mcp.toLong()),cost,CpPool.PCP)
         if(paid !is PaymentResult.Paid)return reject(StrategyActionRejection.CP)
-        return StrategyActionResult(after.paidWith(paid.balance),next,
+        return StrategyActionResult(after.paidWith(paid),next,
             changed=true,navigators=updates)
     }
 }
@@ -185,6 +185,6 @@ internal object GuardUnitActions {
         }
         val paid=CpPayment.charge(CpBalance(p.pcp.toLong(),p.mcp.toLong()),COST,CpPool.PCP)
         if(paid !is PaymentResult.Paid)return reject(StrategyActionRejection.CP)
-        return StrategyActionResult(p.paidWith(paid.balance),next,changed=true)
+        return StrategyActionResult(p.paidWith(paid),next,changed=true)
     }
 }

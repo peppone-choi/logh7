@@ -39,7 +39,7 @@ internal object OfficeResignation {
         val paid=CpPayment.charge(CpBalance(player.pcp.toLong(),player.mcp.toLong()),80,CpPool.MCP)
         if(paid !is PaymentResult.Paid) return reject(ResignationRejection.CP)
         val holding=holdings.single()
-        return OfficeResignationResult(player.paidWith(paid.balance),clear(policy,stocks,holding),changed=true,
+        return OfficeResignationResult(player.paidWith(paid),clear(policy,stocks,holding),changed=true,
             outfit=if(role.scope==OfficeScope.OUTFIT)holding.seat else 0)
     }
 }

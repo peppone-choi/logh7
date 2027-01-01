@@ -92,7 +92,7 @@ object FundActions {
             }
             else -> next.copy(social=next.social.copy(funds=f.copy(support=f.support+(i.target to Math.addExact(f.support[i.target] ?: 0,i.amount)))))
         }
-        return SocialResult(p.paidWith(paid.balance),next,changed=true,outcome=1,
+        return SocialResult(p.paidWith(paid),next,changed=true,outcome=1,
             found=minOf(next.strategic.people.getValue(i.characterId).money,0x7fffffffL).toInt())
     }
 }

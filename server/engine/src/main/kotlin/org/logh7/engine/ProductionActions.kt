@@ -139,7 +139,7 @@ object ProductionActions {
         val paid=CpPayment.charge(CpBalance(p.pcp.toLong(),p.mcp.toLong()),cost.mcp.toLong(),CpPool.MCP)
         if(paid !is PaymentResult.Paid)return reject(SocialRejection.CP)
         if(r.phase==QUOTE_PHASE)return SocialResult(p,s,productionQuote=quote)
-        val payer=p.paidWith(paid.balance)
+        val payer=p.paidWith(paid)
         fun with(next:ProductionState,st:PlanetStocks=s)=st.copy(social=st.social.copy(production=next))
         val next=when(i.command) {
             BUILD -> with(prod.copy(built=prod.built+(base to now+cost.hours*3600L)),

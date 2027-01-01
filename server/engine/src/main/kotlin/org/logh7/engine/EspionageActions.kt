@@ -152,7 +152,7 @@ object EspionageActions {
         val intelligence=intelligence(s,i.characterId) { i.identities }
         val paid=CpPayment.charge(CpBalance(p.pcp.toLong(),p.mcp.toLong()),if(i.command in setOf(INTRUDE,RETURN))320L else 160L,CpPool.MCP)
         if(paid !is PaymentResult.Paid)return reject(SocialRejection.CP)
-        val payer=p.paidWith(paid.balance)
+        val payer=p.paidWith(paid)
         if(p.baseId !in s.bases)return reject(SocialRejection.LOCATION)
         /** Caught: detained by the base's side (user decision 2026-11-01). */
         fun caught(state:PlanetStocks):SocialResult {

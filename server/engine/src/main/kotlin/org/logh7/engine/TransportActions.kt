@@ -227,7 +227,7 @@ object TransportActions {
         }
         val paid=CpPayment.charge(CpBalance(p.pcp.toLong(),p.mcp.toLong()),if(r.command==LOAD)160L else 80L,CpPool.MCP)
         if(paid !is PaymentResult.Paid)return reject(StrategyActionRejection.CP)
-        return StrategyActionResult(p.paidWith(paid.balance),next,changed=true,warehouseBase=warehouseBase)
+        return StrategyActionResult(p.paidWith(paid),next,changed=true,warehouseBase=warehouseBase)
     }
     internal fun settleCargo(stocks:PlanetStocks,previous:PlanetStocks?):PlanetStocks {
         val existing=stocks.strategic.transports

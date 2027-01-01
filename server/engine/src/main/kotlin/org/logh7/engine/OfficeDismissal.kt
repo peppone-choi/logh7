@@ -71,6 +71,6 @@ internal object OfficeDismissal {
         if(player.cpPaused || player.navigationPending) return reject(DismissalRejection.BUSY)
         val paid=CpPayment.charge(CpBalance(player.pcp.toLong(),player.mcp.toLong()),160,CpPool.MCP)
         if(paid !is PaymentResult.Paid) return reject(DismissalRejection.CP)
-        return OfficeDismissalResult(player.paidWith(paid.balance),policy.clear(stocks,seat),changed=true,outfit=seat.outfit)
+        return OfficeDismissalResult(player.paidWith(paid),policy.clear(stocks,seat),changed=true,outfit=seat.outfit)
     }
 }

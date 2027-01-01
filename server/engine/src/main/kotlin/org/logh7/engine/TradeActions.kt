@@ -182,7 +182,7 @@ object TradeActions {
         val paid=CpPayment.charge(CpBalance(p.pcp.toLong(),p.mcp.toLong()),if(i.command==ROUTE)160L else 320L,
             if(i.command==ROUTE)CpPool.PCP else CpPool.MCP)
         if(paid !is PaymentResult.Paid)return reject(SocialRejection.CP)
-        val payer=p.paidWith(paid.balance)
+        val payer=p.paidWith(paid)
         fun trade(next:TradeState,st:PlanetStocks=s)=st.copy(social=st.social.copy(trade=next))
         when(i.command) {
             ROUTE -> return SocialResult(payer,trade(t.copy(routes=t.routes+(i.characterId to checkNotNull(route)))),

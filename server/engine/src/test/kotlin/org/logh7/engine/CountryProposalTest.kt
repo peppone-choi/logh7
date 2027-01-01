@@ -119,9 +119,8 @@ class CountryProposalTest {
         val late=session.copy(gameMillis=(now+Proposals.LIFETIME)*1000)
         val after=accounts.toMutableMap().also {it["a"]=assertNotNull(opened.player)}
         val expired=ProposalActions.settle(galaxy,late,after,s,catalog())
-        val refunded=poor.copy(pcpUsed=80)
-        assertTrue(expired.social.proposals.mails.isEmpty());assertEquals(refunded,after.getValue("a"))
-        assertEquals(expired,ProposalActions.settle(galaxy,late,after,expired,catalog()));assertEquals(refunded,after.getValue("a"))
+        assertTrue(expired.social.proposals.mails.isEmpty());assertEquals(poor,after.getValue("a"))
+        assertEquals(expired,ProposalActions.settle(galaxy,late,after,expired,catalog()));assertEquals(poor,after.getValue("a"))
     }
 
     @Test fun configuredRanksDetermineOrderOrProposalAndLegacyMailCannotBorrowANewCountrysCard() {
