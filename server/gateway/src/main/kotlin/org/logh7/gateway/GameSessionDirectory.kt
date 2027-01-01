@@ -7,6 +7,8 @@ import org.logh7.protocol.SessionEndingMessages
 import org.logh7.engine.CandidatePortrait
 import org.logh7.engine.CharacterDeletionResult
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 
 /** One process may host several worlds; only their lobby descriptions and tickets are shared. */
 class GameSessionDirectory {
@@ -21,7 +23,9 @@ class GameSessionDirectory {
         val endings:((org.logh7.protocol.CountryEndingMessages.Request,String)->List<ByteArray>?)?=null,
         val countryEmblem: ((CountryImageMessages.LobbyRequest) -> List<ByteArray>?)? = null,
         val portrait: ((String,Int)->CandidatePortrait?)?=null,
-        val deleteCharacter: ((String,Long,Int)->CompletableFuture<CharacterDeletionResult>)?=null) {
+        val deleteCharacter: ((String,Long,Int)->CompletableFuture<CharacterDeletionResult>)?=null,
+        /** Counts a lobby read of this world that failed and was left out. */
+        val readFailed:()->Unit={}) {
         init {
             require(id in 1..65535 && port in 1..65535 && name.length in 1..12 &&
                 name.none {it.isISOControl() || it.isSurrogate()} && bindHosts.isNotEmpty())
@@ -35,6 +39,7 @@ class GameSessionDirectory {
     val tickets=SessionTickets()
     private val entries=mutableMapOf<Int,Entry>()
     private var accountSource:Map<String,String>?=null
+    private val failureLogged=ConcurrentHashMap<Pair<Int,String>,Long>()
     @Synchronized fun register(entry:Entry,accounts:Map<String,String> = emptyMap()):AutoCloseable {
         require(entries.size<MAX_SESSIONS && entry.id !in entries) {"Duplicate session or native session-list capacity exceeded"}
         require(entries.isEmpty() || accountSource===accounts) {"Sessions in one lobby must share the same account store"}
@@ -48,7 +53,14 @@ class GameSessionDirectory {
     @Synchronized private fun snapshot()=entries.toSortedMap().values.toList()
     /** A world that cannot be read now is left out; it must not break the shared lobby for the other worlds. */
     private fun <T> Entry.isolated(read:Entry.()->T?):T? = try {read()} catch(failure:Exception) {
-        System.err.println("Lobby skipped session $id: ${failure.javaClass.simpleName}")
+        readFailed()
+        // A client may repeat the request, so each kind of failure is written at most once a minute per world.
+        val kind=failure.javaClass.simpleName;val now=System.nanoTime();var write=false
+        failureLogged.compute(id to kind) {_,last->
+            if(last==null || now-last>=TimeUnit.MINUTES.toNanos(1)) {write=true;now} else last
+        }
+        if(write)System.err.println("Lobby skipped session $id: $kind: ${failure.message} at " +
+            "${failure.stackTrace.firstOrNull {it.className.startsWith("org.logh7")}}")
         null
     }
     internal fun deletionGenerations(): Map<Int,Long> =

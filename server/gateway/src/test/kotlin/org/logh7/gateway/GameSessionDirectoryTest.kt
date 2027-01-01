@@ -30,15 +30,17 @@ class GameSessionDirectoryTest {
         val directory=GameSessionDirectory();val accounts=mapOf("fixture" to "fixture")
         val pilot=CharacterMessages.Generate(4,10000,2,0,0,"Pilot","Test",30,1,1,1,List(8) {50},0,0,0,13,0,0,"Ship",1)
         val disk={throw IOException("disk")}
-        val healthy=entry(2)
+        val healthy=entry(2);var failures=0
         directory.register(entry(1).copy(information=disk,character={disk()},countries={disk()},endings={_,_->disk()},
-            countryEmblem={disk()},portrait={_,_->disk()}),accounts)
+            countryEmblem={disk()},portrait={_,_->disk()},readFailed={failures++}),accounts)
         directory.register(healthy.copy(character={LobbyMessages.ChargedSession(pilot,healthy.information())}),accounts)
         assertEquals(listOf(2),directory.sessions().map {it.id})
         assertEquals(listOf(2),directory.characters("fixture").map {it.information?.id})
         assertNull(directory.countries(LobbyCountryMessages.Request(OutfitPartyMessages.Query(1,127*512,LobbyCountryMessages.MODE))))
         assertNull(directory.endings(CountryEndingMessages.Request(OutfitPartyMessages.Query(1,127*512,CountryEndingMessages.MODE)),"fixture"))
         assertNull(directory.portrait(CountryImageMessages.LobbyPortraitRequest(OutfitPartyMessages.Query(10000,0x10001,CountryImageMessages.LOBBY_PORTRAIT_MODE)),"fixture"))
+        assertNull(directory.countryEmblem(CountryImageMessages.LobbyRequest(OutfitPartyMessages.Query(2,0x10001,CountryImageMessages.LOBBY_MODE))))
+        assertEquals(6,failures,"every skipped read stays visible to the operator's error count")
         assertIs<GameSessionDirectory.Target>(directory.select(2,"127.0.0.1"))
     }
 }
