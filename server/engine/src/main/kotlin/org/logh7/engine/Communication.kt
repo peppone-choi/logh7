@@ -108,8 +108,9 @@ class Communication(private val generation:Long,private val store:CommunicationS
         if(recipientPost !in 0..260 || recipientPost!=0 && recipient.country==null)return reject(MailRejection.UNKNOWN_RECIPIENT)
         if(!validMailText(subject,127) || !validMailText(body,511))return reject(MailRejection.TEXT)
         state.messages.singleOrNull {it.operation==operation}?.let {previous->
+            // The recipient's side may have changed since the mail was stored; a repeat is still the same request.
             return if(previous.sender.account==sender.account && previous.sender.character==sender.character &&
-                previous.sender.country==sender.country && previous.recipient.country==recipient.country &&
+                previous.sender.country==sender.country &&
                 previous.recipient.character==recipient.character && previous.subject==subject && previous.body==body &&
                 previous.senderPost==senderPost && previous.recipientPost==recipientPost)
                 MailResult(previous) else reject(MailRejection.OPERATION_CONFLICT)

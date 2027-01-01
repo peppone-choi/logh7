@@ -445,13 +445,29 @@ static bool mailRecipientsTest() {
     if(!row || row->recipient!=3 || row->high!=0x80000002 || row->low!=12)return false;
     mail.accepted(&session,1,3,12);
     if(!mail.complete())return false;
-    mail.reset(); // As at the end of every complete press: a deliberate second letter goes to everyone again.
+    mail.settle(); // Everyone has it now: a deliberate second letter goes to all of them again.
+    if(mail.world)return false;
     if(!press({2,3}) || mail.recipients.size()!=2 || !mail.send(0x80000011,21,0))return false;
     mail.accepted(&session,1,2,21);
     if(!mail.send(0x80000012,22,0))return false;
     mail.rejected(&session,0x0f10);mail.stop();
     // Everyone chosen already has it: nothing is sent and the press is complete.
-    if(!press({2}) || !mail.recipients.empty() || !mail.complete())return false;
+    if(!press({2}) || !mail.recipients.empty() || !mail.complete() || !mail.repeated())return false;
+    mail.settle();
+    // 3 still lacks it. A success for 4 alone must not make 2 get a second copy afterwards.
+    if(!press({4}) || !mail.send(0x80000014,24,0))return false;
+    mail.accepted(&session,1,4,24);
+    if(!mail.complete() || mail.repeated())return false;
+    mail.settle();
+    if(!press({2,3}) || mail.recipients.size()!=1 || mail.recipients[0]!=3)return false;
+    mail.collecting=true;mail.cancel();
+    // A new entry asks again with the same number; the server knows whether it has the mail.
+    mail.reconnected();
+    if(!press({2}))return false;
+    auto again=mail.send(0x80000099,99,0);
+    if(!again || again->high!=0x80000011 || again->low!=21)return false;
+    mail.reconnected();
+    if(!mail.finished() || mail.complete() || !mail.unanswered)return false;
     mail.stop();
     // Another session or writer shares nothing.
     if(!mail.add(&editor,&other,1,2,title,body) || mail.recipients.size()!=1 || mail.attempts.size())return false;
@@ -499,7 +515,22 @@ static bool mailAnswerWaitTest() {
     if(!mail.send(0x80000003,13,0))return false;
     mail.rejected(&session,0x0f10); // Could be an old answer; the real one still counts.
     mail.accepted(&session,1,3,13);
-    return mail.complete();
+    if(!mail.complete())return false;
+    mail.settle();
+    // 3 was never asked because 2 did not answer: the letter stays remembered after 2 alone is done.
+    if(!press({2,3}) || !mail.send(0x80000021,31,0) || !mail.expire(Mail::answerWait))return false;
+    mail.stop();mail.accepted(&session,1,2,31);
+    if(!press({2}) || !mail.repeated())return false;
+    mail.settle();
+    if(!press({2,3}) || mail.recipients.size()!=1 || mail.recipients[0]!=3)return false;
+    mail.reset();
+    // A full-length letter still counts as the same one after the CD has added line breaks to its restored draft.
+    std::wstring full(511,L'가'),grown=full;
+    for(int i=6;i>0;--i)grown.insert(static_cast<size_t>(i)*76,1,L'\n');
+    if(!mail.add(&editor,&session,1,2,title,full))return false;
+    mail.cancel();
+    return grown.size()>511 && mail.same(&session,1,title,grown) && !mail.same(&session,1,title,grown+L"가") &&
+        !mail.same(&session,2,title,grown) && !mail.same(nullptr,1,title,grown);
 }
 static bool messengerDraftTest() {
     logh::MessengerDraft draft;int session=0,other=0;std::wstring line=L"그대로";
@@ -523,7 +554,15 @@ static bool messengerDraftTest() {
     draft.accepted(&session,L"도착");draft.rejected(&session,0x0f0f);
     if(!draft.restore(&session,L"",line) || line!=L"거절")return false;
     draft.sent(&session,L"이전 접속");draft.rejected(&session,0x0f0f);
-    return !draft.restore(&other,L"",line) && draft.lines.empty() && draft.refused.empty();
+    if(draft.restore(&other,L"",line) || draft.lines.size() || draft.refused.size())return false;
+    // Another character, or leaving the game, forgets everything; the same one keeps it.
+    draft.observe(&session,7);draft.sent(&session,L"하나");draft.sent(&session,L"둘");draft.rejected(&session,0x0f0f);
+    draft.observe(&session,7);
+    if(draft.lines.size()!=1 || draft.refused!=L"하나")return false;
+    draft.observe(&session,8);
+    if(draft.lines.size() || draft.refused.size())return false;
+    draft.sent(&session,L"셋");draft.observe(&session,0);
+    return draft.lines.empty() && !draft.world;
 }
 /** The CD editor inserts a composed syllable whole or not at all, so at the limit the text still ends on a full syllable. */
 static bool koreanInputLimitTest() {
