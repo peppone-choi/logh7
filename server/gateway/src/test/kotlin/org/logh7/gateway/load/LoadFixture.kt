@@ -34,6 +34,7 @@ class LoadFixture(val directory: Path, val capacity: Int, val metrics: LoadMetri
     private val observedAdmission = object : GameAdmission {
         override val generation get() = access.generation
         override val running get() = access.running
+        override val accepting get() = access.accepting
         override fun join(account: String, character: CharacterMessages.Generate, connection: String, generation: Long): CompletableFuture<Admission> {
             return observe(account,access.join(account, character, connection, generation))
         }

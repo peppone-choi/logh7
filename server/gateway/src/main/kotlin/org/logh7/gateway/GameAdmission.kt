@@ -16,6 +16,8 @@ internal fun CharacterProfile.canEnterNativeCountry(catalog:CountryCatalog=Count
 interface GameAdmission {
     val generation: Long
     val running: Boolean
+    /** False when this world can no longer commit a join; other worlds of the lobby stay open. */
+    val accepting: Boolean get() = true
     fun join(account: String, character: CharacterMessages.Generate, connection: String, generation: Long): CompletableFuture<Admission>
     fun join(account:String,profile:CharacterProfile,connection:String,generation:Long):CompletableFuture<Admission> {
         if(!profile.canEnterNativeCountry())
@@ -32,6 +34,7 @@ class EngineGameAdmission(private val engine: WorldEngine, private val scope: Co
     fun trackedConnections(): Int = requests.size
     override val generation get() = checkNotNull(engine.snapshot().session).generation
     override val running get() = checkNotNull(engine.snapshot().session).ended == null
+    override val accepting get() = engine.health() !in setOf(EngineHealth.STORAGE_FAILED, EngineHealth.STOPPED)
     override fun join(account: String, character: CharacterMessages.Generate, connection: String, generation: Long): CompletableFuture<Admission> {
         require(character.power in 2..3)
         return join(account,character,CountryId(character.power),connection,generation)

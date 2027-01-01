@@ -3193,6 +3193,8 @@ class GameExchange(
                         check(gameLoggedIn && !gameStarted && !joining && body.size == 2)
                         // A game connection can authenticate before maintenance and request entry afterwards.
                         refuseGameAdmissionForMaintenance()?.let { return it }
+                        // The world may have lost its storage after this ticket was issued.
+                        if (admission?.accepting == false) return rejectGameAdmission()
                         val character = currentCharacter(identity.account) ?: return rejectGameAdmission()
                         val profile = WorldCharacters.profiles(characters.profiles(), navigation?.snapshot())[identity.account]
                             ?: return rejectGameAdmission()
@@ -3304,7 +3306,7 @@ class GameExchange(
                 }
                 0x2005 -> { check(lobbyLoggedIn && body.size == 3 && body[2].toInt() in 0..2)
                     sessionDirectory?.let {LobbyMessages.sessions(it.sessions())} ?: LobbyMessages.sessions(
-                        admission?.running != false,
+                        admission?.running != false && admission?.accepting != false,
                         SessionEndingReport.information(navigation?.snapshot(),characterProvider().profiles(),
                             sessionId,sessionName,admission?.generation ?: 1L)) }
                 0x032e -> {
@@ -3367,6 +3369,8 @@ class GameExchange(
                             GameSessionDirectory.Refused(LobbyMessages.SelectionFailure.UNAVAILABLE)
                         maintenance?.closed() == true ->
                             GameSessionDirectory.Refused(LobbyMessages.SelectionFailure.MAINTENANCE)
+                        admission?.accepting == false ->
+                            GameSessionDirectory.Refused(LobbyMessages.SelectionFailure.UNAVAILABLE)
                         else -> GameSessionDirectory.Target(sessionId, sessionAddress, sessionPort, admission?.generation ?: 1)
                     }
                     when (selection) {
