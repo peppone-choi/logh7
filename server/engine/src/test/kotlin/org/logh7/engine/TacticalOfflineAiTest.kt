@@ -1,5 +1,7 @@
 package org.logh7.engine
 
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Test
 import kotlin.test.*
 import kotlin.math.hypot
@@ -260,6 +262,65 @@ class TacticalOfflineAiTest {
                 val cost=Flagships.find(0)!!.number("修理消費物資(１隻):修理消費物資(１隻)")
                 assertEquals(500-cost,finished.outfits.getValue(1).supplies)
             }
+        }
+    }
+
+    @Test fun reconnectingInTheSettlementSecondEitherCancelsOrKeepsOneCompletedDelegatedSupply() = runBlocking {
+        val rules=SessionRules.load()
+        for(reconnectFirst in listOf(true,false)) {
+            val original=players().getValue("pilot").copy(supplies=9500,hull=FlagshipHull(0,now))
+            var navigators=mapOf("pilot" to original)
+            val stack=UnitStack(ProductionUnits.definitions.first {it.ship && it.power==2 && it.name.startsWith("輸送艦")}.kind)
+            var saved=stocks(1).let {stock->stock.copy(outfits=stock.outfits+(1 to stock.outfits.getValue(1).copy(
+                units=UnitInventory(mapOf(stack to 1)),supplies=500,activeShips=ActiveShipUnits(listOf(
+                    ActiveShipUnit(1,stack,tactical=NpcTacticalState(motion(0f,.5f),now,now),supplies=500))))))}
+            val engine=WorldEngine(this,rules,ticking=false,galaxy=galaxy,
+                navigationStore=object:NavigationStore {
+                    override fun load()=navigators
+                    override fun save(players:Map<String,Navigator>) {navigators=players.toMap()}
+                },
+                stockStore=object:PlanetStockStore {
+                    override fun load()=saved
+                    override fun save(stocks:PlanetStocks) {saved=stocks}
+                },worldStateCommitter=WorldStateCommitter {players,inventory->
+                    navigators=players.toMap();saved=checkNotNull(inventory)
+                })
+            val results=mutableListOf<TacticalSupportResult>()
+            engine.observeSupport(results::add)
+            suspend fun join(connection:String) {
+                val joined=CompletableDeferred<Admission>()
+                engine.submit(WorldCommand.Join("pilot",Power.EMPIRE,false,joined,connection))
+                assertEquals(Admission.ACCEPTED,joined.await())
+            }
+            suspend fun settle(elapsed:Long) {
+                val done=CompletableDeferred<Unit>()
+                engine.submit(WorldCommand.AdvanceTo(elapsed))
+                engine.submit(WorldCommand.Quiesce({},done))
+                done.await()
+            }
+            fun ship()=saved.outfits.getValue(1).activeShips!!.values.single()
+            try {
+                join("one")
+                engine.submit(WorldCommand.Disconnect("pilot","one"))
+                settle(0)
+                assertTrue(assertNotNull(ship().support).issuedByOfflineAi)
+                settle(4999)
+                assertTrue(results.isEmpty())
+                val cargo=saved.outfits.getValue(1).supplies
+                assertTrue(cargo>0)
+                if(reconnectFirst) {join("two");settle(5000)} else {settle(5000);join("two")}
+                settle(5001);settle(10000)
+                // The released ship may fire afterwards, so the settlement result carries the exact cargo balance.
+                val result=results.single()
+                assertEquals(reconnectFirst,result.cancelled)
+                assertEquals(if(reconnectFirst)cargo else 0,result.supplies)
+                assertNull(ship().support)
+                val pilot=navigators.getValue("pilot")
+                assertEquals(if(reconnectFirst)9500 else 9500+cargo,pilot.supplies)
+                assertTrue(saved.outfits.getValue(1).supplies<=result.supplies)
+                assertEquals(original.pcp to original.mcp,pilot.pcp to pilot.mcp)
+                assertEquals(original.characterId,TacticalAuthority.commander(saved.outfits.getValue(1),ship(),saved))
+            } finally {engine.drainAndClose()}
         }
     }
 

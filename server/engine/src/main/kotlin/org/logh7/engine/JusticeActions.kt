@@ -19,6 +19,13 @@ object JusticeActions {
     private fun intelligence(s:PlanetStocks,ids:List<StrategicIdentity>,id:Int)=
         s.strategic.people[id]?.abilities?.getOrNull(3) ?: ids.singleOrNull {it.id==id}?.abilities?.getOrNull(3) ?: 50
 
+    /** Besides the offices, drops the delegated command of ships in detached outfits, as [BattleDeath] does:
+     * someone in custody cannot command them, and nobody else could take them over. */
+    private fun relieve(s:PlanetStocks,id:Int):PlanetStocks {
+        val cleared=StrategyActions.clearOffices(s,id)
+        return cleared.copy(tacticalCommands=cleared.tacticalCommands.copy(
+            authority=cleared.tacticalCommands.authority.filterValues {it!=id}))
+    }
     /** Moves a person into the custodian country's holding room, strips offices and records the detention. */
     fun detain(g:Galaxy,s:PlanetStocks,players:MutableMap<String,Navigator>,target:Int,country:CountryId,now:Long,
         catalog:CountryCatalog=countries):PlanetStocks? {
@@ -28,7 +35,7 @@ object JusticeActions {
         if(n.cpPaused)return null
         players[key]=n.copy(grid=capital.grid,baseId=capital.id,mode=4,spotId=cell,spotOwner=0,
             strategy=null,dockTarget=null,fuelReadyAt=null,warpTarget=null)
-        val cleared=StrategyActions.clearOffices(s,target)
+        val cleared=relieve(s,target)
         val justice=cleared.social.justice
         return cleared.copy(social=cleared.social.copy(justice=justice.copy(permits=justice.permits-target,
             rights=justice.rights.filterValues {it.target!=target && it.holder!=target},
@@ -104,7 +111,7 @@ object JusticeActions {
         if(paid !is PaymentResult.Paid)return reject(SocialRejection.CP)
         val id=i.characterId
         // Offices, fiefs and the peerage belong to the side left behind (their cards carry that side).
-        val offices=StrategyActions.clearOffices(s,id)
+        val offices=relieve(s,id)
         val person=offices.strategic.people[id]
         val cleared=offices.copy(strategic=offices.strategic.copy(fiefs=offices.strategic.fiefs.filterValues {it!=id},
             people=if(person==null)offices.strategic.people else offices.strategic.people+(id to person.copy(peerage=null))))

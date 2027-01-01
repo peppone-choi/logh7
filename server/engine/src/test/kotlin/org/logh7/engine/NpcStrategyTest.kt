@@ -1219,6 +1219,37 @@ class NpcStrategyTest {
         assertEquals(fuel,saved.outfits.getValue(1).supplies);assertEquals(1,events.size)
     }
 
+    @Test fun aRebelForwardBerthHoldsAnExpeditionWithoutRepeatedWritesOrCostsUntilTheRevoltEnds() {
+        fun base(id:Int,grid:Int,name:String)=galaxy.bases.single().copy(id=id,grid=grid,name=name)
+        val home=base(1049,2487,Capital.EMPIRE.baseName)
+        val berth=base(1050,2487,"Berth")
+        val target=base(1177,2488,"Target")
+        val world=Galaxy(listOf(GalaxySystem(3,2487,4,"Home",2),GalaxySystem(4,2488,4,"Front",3)),
+            listOf(home,berth,target),mapOf(Power.EMPIRE to 2487,Power.ALLIANCE to 2488))
+        val initial=stocks().let {s->s.copy(
+            bases=listOf(home to 2,berth to 2,target to 3).associate {(b,power)->b.id to PlanetStock(b.id,power,0,10000,0,0)},
+            outfits=s.outfits.mapValues {(_,fleet)->fleet.copy(baseId=home.id,position=OutfitPosition(2487,berth.id),
+                activeGround=ActiveGroundUnits(listOf(ActiveGroundUnit(2,UnitStack(0),base=berth.id))),
+                strategy=NpcStrategicState(21600,2488,3600,expeditionBase=target.id))},
+            warehouses=s.warehouses.mapValues {(_,warehouse)->warehouse.copy(baseId=home.id)},
+            strategic=s.strategic.copy(capitals=mapOf(CountryId(3) to target.id)))}
+        fun camp(s:PlanetStocks,camp:Int)=s.copy(bases=s.bases+(berth.id to s.bases.getValue(berth.id).copy(camp=camp)))
+        val events=mutableListOf<NpcStrategicMovement>()
+        fun decide(at:Long,s:PlanetStocks)=NpcStrategy.advance(simulation.copy(gameMillis=at*1000),world,mutableMapOf(),s,events)
+        // The reserved jump is dropped once; the expedition itself is kept.
+        val held=decide(0,camp(initial,1))
+        assertEquals(NpcStrategicState(21600,expeditionBase=target.id),held.outfits.getValue(1).strategy)
+        for(at in listOf(1L,3600L,21599L))assertEquals(held,decide(at,held))
+        val renewed=decide(21600,held)
+        assertEquals(NpcStrategicState(43200,expeditionBase=target.id),renewed.outfits.getValue(1).strategy)
+        assertEquals(renewed,decide(21601,renewed))
+        assertEquals(camp(initial,1).bases,renewed.bases)
+        assertEquals(initial.outfits.getValue(1).supplies,renewed.outfits.getValue(1).supplies)
+        assertTrue(events.isEmpty())
+        val resumed=decide(46800,decide(43200,camp(renewed,0)))
+        assertTrue(resumed.outfits.getValue(1).supplies>0,"the loyal port supplies the fleet again")
+    }
+
     @Test fun failedReturnCommitKeepsDepotAndFleetThenRetryRefuelsOnce() {
         var saved=stocks().let {s->s.copy(outfits=s.outfits.mapValues {(_,o)->
             OutfitSupplies.withBalances(o.copy(position=OutfitPosition(2488)),mapOf(1 to 300))})}

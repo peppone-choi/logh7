@@ -432,8 +432,12 @@ class WorldEngine(scope: CoroutineScope, private val rules: SessionRules = Sessi
     }
 
     private fun changedTacticalOfficeOutfits(old: PlanetStocks, updated: PlanetStocks, formerMember: Int): Set<Int> =
-        old.outfits.values.filter { formerMember in it.members() && tacticalOfficeAuthorityChanged(old, updated, it) }
-            .map { it.id }.toSet()
+        old.outfits.values.filter { outfit ->
+            // A detached outfit has no members; only its ships' delegated commander names the former one.
+            (formerMember in outfit.members() || outfit.activeShips?.values.orEmpty().any {
+                TacticalAuthority.commander(outfit, it, old) == formerMember
+            }) && tacticalOfficeAuthorityChanged(old, updated, outfit)
+        }.map { it.id }.toSet()
 
     private fun publishTacticalOfficeRefresh(old: PlanetStocks, updated: PlanetStocks, defeated: List<Int> = emptyList()) {
         if (tacticalOfficeObservers.isEmpty()) return

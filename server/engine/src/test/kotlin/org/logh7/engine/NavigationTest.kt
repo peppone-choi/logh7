@@ -231,7 +231,7 @@ class NavigationTest {
                 it.join("pilot",power,false,"connection")
             }.exportState()
             val stocks = PlanetStocks(1,0,mapOf(1000 to PlanetStock(1000,owner,camp,100,100,100)))
-            val friendly = owner == (if(power == Power.EMPIRE) 2 else 3) && camp == 0
+            val own = owner == (if(power == Power.EMPIRE) 2 else 3)
             val facilities = galaxy.facilitiesAt(1000,stocks)
             val port = facilities.single {it.kind == 4}
             for (kind in listOf(0,6)) {
@@ -241,7 +241,8 @@ class NavigationTest {
                 val before = store.saved.getValue("pilot")
                 val result = navigation.apply(request.copy(country=power.country,unitId=1010000,
                     place=PlaceMove.Spot(port.spots.single {it.kind == kind}.id,0)),session,stocks)
-                if(friendly) assertNotNull(result.player) else {
+                // A revolt closes the guarded rooms, but not the way back to one's own ship.
+                if(own && (camp == 0 || kind == 6)) assertNotNull(result.player) else {
                     assertEquals(NavigationRejection.ACCESS,result.rejection)
                     assertEquals(before,store.saved.getValue("pilot"))
                 }
