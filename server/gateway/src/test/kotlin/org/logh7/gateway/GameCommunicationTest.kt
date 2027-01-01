@@ -247,6 +247,15 @@ class GameCommunicationTest {
             }
             messages.clear();accepted();told()
             messages.clear();accepted();assertTrue(messages.isEmpty(),"an offer that is gone tells nobody twice")
+            // The next request of anyone else also ends an expired offer for its requester.
+            service.handle("first",a,7,body(Wire.exchange(request)),0);clock+=60_001
+            messages.clear();service.handle("second",b,7,body(Wire.exchange(Wire.Exchange(peer(b),peer(a),1,0))),0)
+            assertEquals(listOf(4,2),messages.map {Wire.exchange(body(it.single())).phase})
+            messages.subList(1,messages.size).clear();told()
+            service.handle("first",a,7,body(Wire.exchange(request)),0);clock+=60_001
+            messages.clear();service.handle("first",a,7,body(Wire.exchange(request)),0)
+            assertEquals(listOf(4,2),messages.map {Wire.exchange(body(it.single())).phase},"only the other person's old offer ends, not the one being renewed")
+            service.handle("second",b,7,body(Wire.exchange(request.copy(phase=3,result=2))),0)
             service.handle("first",a,7,body(Wire.exchange(request)),0)
             hub.update(second.copy(player=second.player.copy(spotId=10490002)))
             messages.clear();accepted();told();hub.update(second)

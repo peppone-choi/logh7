@@ -20,8 +20,11 @@ class CommunicationTest {
         assertTrue(service.list(moved,true,25).isEmpty())
         assertEquals(MailRejection.NOT_OWNER,service.change(moved,saved.id,true,true,25).rejection)
         assertEquals(listOf(saved),Communication(7,store).list(next,true,25))
+        val repeated=service.send(outsider,moved,"개인","보존",2,"personal")
+        assertEquals(personal,repeated.mail,"a repeat after the recipient's defection reports the stored mail")
+        assertFalse(repeated.changed);assertEquals(1,service.list(moved,true).size)
         assertEquals(MailRejection.OPERATION_CONFLICT,
-            service.send(outsider,moved,"개인","보존",2,"personal").rejection)
+            service.send(outsider,moved,"개인","다른 글",2,"personal").rejection)
     }
     @Test fun unaffiliatedPersonalMailWorksWithoutGivingAnyoneAnUnaffiliatedOffice() {
         val store=Store();val service=Communication(7,store)

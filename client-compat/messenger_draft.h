@@ -7,8 +7,15 @@
 namespace logh {
 struct MessengerDraft {
     void* world=nullptr;
+    unsigned owner=0;
     std::deque<std::wstring> lines; // Sent and unanswered, oldest first; the server answers in this order.
     std::wstring refused,shown;     // To be put back at the next window tick; last text put back.
+    /** Every window tick: another session object, character or none at all ends the remembered lines. */
+    void observe(void* session,unsigned character) {
+        if(session && character && session==world && character==owner)return;
+        *this=MessengerDraft{};
+        if(session && character) {world=session;owner=character;}
+    }
     void sent(void* session,const std::wstring& line) {
         if(world!=session) {*this=MessengerDraft{};world=session;}
         if(lines.size()>=64)lines.pop_front();

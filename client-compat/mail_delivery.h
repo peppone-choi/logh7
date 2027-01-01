@@ -18,6 +18,7 @@ struct MailDelivery {
     unsigned sender=0;
     std::wstring title,body;
     std::vector<Attempt> attempts;
+    std::vector<unsigned> wanted; // Everyone ever chosen for this letter, also those not asked yet.
     // The current press of the send button.
     void* context=nullptr;
     std::vector<unsigned> recipients;
@@ -42,20 +43,27 @@ struct MailDelivery {
         return nullptr;
     }
     bool holds(unsigned to) {const auto row=attempt(to);return row && row->stored;}
+    /** The remembered letter again. Checked before the length limit: added line breaks may push a restored draft over it. */
+    bool same(void* session,unsigned from,const std::wstring& subject,const std::wstring& text) const {
+        return session && world==session && sender==from && title==subject && sameText(body,text);
+    }
     /** One recipient of a press. False: this person is not part of it, and the draft must stay open. */
     bool add(void* editor,void* session,unsigned from,unsigned to,const std::wstring& subject,const std::wstring& text) {
         if(!editor || !session || !from || !to)return false;
         if(!pending) {
-            if(world!=session || sender!=from || title!=subject || !sameText(body,text)) {
+            if(!same(session,from,subject,text)) {
                 std::wstring nextTitle=subject,nextBody=text;
-                attempts.clear();world=session;sender=from;title.swap(nextTitle);body.swap(nextBody);
+                attempts.clear();wanted.clear();world=session;sender=from;title.swap(nextTitle);body.swap(nextBody);
             }
             recipients.clear();position=0;reason.clear();context=editor;mode=1;option=0;
             pending=collecting=draftOpen=true;waiting=incomplete=unanswered=false;
         } else if(!collecting)return false; // The previous press still runs; it is not affected.
-        else if(context!=editor || world!=session || sender!=from || title!=subject || !sameText(body,text)) {
+        else if(context!=editor || !same(session,from,subject,text)) {
             incomplete=true;return false;
         }
+        bool known=false;
+        for(unsigned id:wanted)known=known || id==to;
+        if(!known)wanted.push_back(to);
         if(holds(to))return true; // Already has this very letter.
         for(unsigned id:recipients)if(id==to)return true;
         if(recipients.size()>=maximum) {incomplete=true;return false;}
@@ -104,6 +112,21 @@ struct MailDelivery {
         if(!finished() || incomplete)return false;
         for(unsigned id:recipients)if(!holds(id))return false;
         return true;
+    }
+    /** A complete press of which nobody was asked: everyone chosen already has the letter. */
+    bool repeated() {return complete() && recipients.empty();}
+    /** After a complete press. Once everyone ever chosen has the letter, the same text is a new one; until then it is
+     * remembered, so a later press for the rest does not reach the others twice. */
+    void settle() {
+        bool all=true;
+        for(unsigned id:wanted)all=all && holds(id);
+        if(all)reset();else stop();
+    }
+    /** A new entry into the game, possibly another session: ask the server again, with the same numbers. It answers
+     * a number it has stored without a second copy. */
+    void reconnected() {
+        for(auto& row:attempts)row.stored=false;
+        if(pending && !collecting) {unanswered=true;giveUp();}
     }
     unsigned delivered() const {
         unsigned count=0;

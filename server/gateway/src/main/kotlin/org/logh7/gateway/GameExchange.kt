@@ -3474,7 +3474,11 @@ class GameExchange(
 /** Runs every step; the first failure is thrown afterwards with the later ones attached. */
 internal fun runAll(vararg steps: () -> Unit) {
     var failure: Throwable? = null
-    for (step in steps) try { step() } catch (next: Throwable) { failure?.addSuppressed(next) ?: run { failure = next } }
+    for (step in steps) try { step() } catch (next: Throwable) {
+        val first = failure
+        // The same object thrown twice cannot suppress itself; that must not skip the remaining steps.
+        if (first == null) failure = next else if (next !== first) first.addSuppressed(next)
+    }
     failure?.let { throw it }
 }
 

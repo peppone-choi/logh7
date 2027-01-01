@@ -18,7 +18,8 @@ class GameCommunication(private val presence:GamePresence,private val generation
     private val rank:(Int)->Int?={null},private val militaryRank:(Int)->Int?=rank):AutoCloseable {
     private var current:Triple<Long,CommunicationStore,Communication>?=null
     private var messenger:Pair<Long,GameMessenger>?=null
-    private data class Offer(val from:String,val to:String,val expires:Long)
+    /** [shown] is the card the requester was shown: a disguise stays one when the exchange fails later. */
+    private data class Offer(val from:String,val to:String,val expires:Long,val shown:Wire.Peer)
     private val offers=mutableMapOf<Triple<Long,Int,Int>,Offer>()
     private val views=mutableMapOf<String,Boolean>()
     private val executor=java.util.concurrent.Executors.newSingleThreadExecutor {task->
@@ -255,28 +256,37 @@ class GameCommunication(private val presence:GamePresence,private val generation
                 engine.synchronize(first);engine.synchronize(second)
                 require(first.character!=second.character)
                 val key=Triple(expected,first.character,second.character)
-                val offer=offers[key]
-                offers.entries.removeIf {it.value.expires<=now() || it.key.first!=expected}
+                // 0054a57b shows result 3 of phase 4 as a failed exchange; the requester waits for nothing else.
+                fun failed(requester:Int,offer:Offer) {
+                    val sender=presence.communicationMember(offer.from) ?: return
+                    if(sender.player.generation!=expected || sender.character.id.toInt()!=requester)return
+                    val identity=directory(expected,requester) ?: return
+                    publish(expected,identity,listOf(Wire.exchange(Wire.Exchange(peer(identity),offer.shown,4,3))),"")
+                }
+                val clock=now()
+                for((old,offer) in offers.entries.filter {it.value.expires<=clock || it.key.first!=expected}.map {it.key to it.value}) {
+                    offers.remove(old)
+                    // A new request for the same person replaces its expired one without a failure window in between.
+                    if(old.first==expected && !(command.phase==1 && old==key))failed(old.second,offer)
+                }
                 if(command.phase==1) {
                     own(command.first)
                     val recipient=presence.communicationMember(expected,second.character)
                         ?: return refused("상대가 접속 중이 아니어서 명함을 건넬 수 없습니다.")
                     if(!sameChat(actor,recipient))return refused("같은 장소나 같은 부대에 있는 상대에게만 명함을 건넬 수 있습니다.")
                     if(offers.size>=1024 && key !in offers)return refused("명함 교환 요청이 많습니다. 잠시 뒤 다시 시도해 주세요.")
-                    offers[key]=Offer(connection,recipient.connection,Math.addExact(now(),60_000))
+                    val shown=offered(recipient,second)
+                    offers[key]=Offer(connection,recipient.connection,Math.addExact(clock,60_000),shown)
                     publish(expected,second,listOf(Wire.exchange(Wire.Exchange(offered(actor,first),peer(second),2,0))),connection)
-                    listOf(Wire.exchange(Wire.Exchange(peer(first),offered(recipient,second),1,0)))
+                    listOf(Wire.exchange(Wire.Exchange(peer(first),shown,1,0)))
                 } else {
                     require(command.phase==3 && command.result in 1..2);own(command.second)
-                    val current=offers.remove(key)!=null
-                    val sender=offer?.let {presence.communicationMember(it.from)}?.takeIf {
+                    val offer=offers.remove(key) ?: return refused("명함 교환 요청이 이미 끝났습니다. 다시 요청해 주세요.")
+                    val sender=presence.communicationMember(offer.from)?.takeIf {
                         it.player.generation==expected && it.character.id.toInt()==first.character}
-                    if(offer==null || !current || offer.to!=connection || sender==null || !sameChat(sender,actor)) {
-                        // 0054a57b shows result 3 of phase 4 as a failed exchange; the requester waits for nothing else.
-                        if(sender!=null)publish(expected,first,listOf(
-                            Wire.exchange(Wire.Exchange(peer(first),offered(actor,second),4,3))),connection)
-                        return refused(if(!current)"명함 교환 요청이 이미 끝났습니다. 다시 요청해 주세요."
-                            else "상대가 자리를 옮겼거나 접속을 마쳐 명함을 교환하지 못했습니다.")
+                    if(offer.to!=connection || sender==null || !sameChat(sender,actor)) {
+                        failed(first.character,offer)
+                        return refused("상대가 자리를 옮겼거나 접속을 마쳐 명함을 교환하지 못했습니다.")
                     }
                     val result=if(command.result==2)2 else if(engine.exchange(first,second))1 else 3
                     val packet=Wire.exchange(Wire.Exchange(peer(first),peer(second),4,result))

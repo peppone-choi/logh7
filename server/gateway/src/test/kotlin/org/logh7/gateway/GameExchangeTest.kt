@@ -84,6 +84,8 @@ class GameExchangeTest {
         }
         assertEquals(listOf(1, 2, 3), ran); assertEquals("presence", failure.message)
         assertEquals(listOf("communication"), failure.suppressed.map { it.message })
+        val same = IllegalStateException("same"); var last = false
+        assertSame(same, assertFails { runAll({ throw same }, { throw same }, { last = true }) }); assertTrue(last)
     }
     @Test fun maintenanceRefusesEvenACorrectLoginAndReopensAfterwards() {
         val gate = MaintenanceGate(); val counters = GatewayCounters()
@@ -917,6 +919,42 @@ class GameExchangeTest {
             assertNull(game.takePendingJoin());assertEquals(0,joins)
             assertEquals(country,characters.profiles().getValue("user").country)
             game.close()
+        }
+    }
+    @Test fun aFailingServiceStillFreesTheAccountWhenTheConnectionCloses() {
+        val hub = GamePresence(); val failure = IllegalStateException("communication"); var broken = false
+        val person = MailIdentity("other", 10000, CountryId(2), "통신")
+        hub.update(GamePresence.Member("other", CharacterMessages.Generate(4, 10000, 2, 0, 0, "통신", "Pilot", 30, 1, 1, 1000001,
+            List(8) { 50 }, 0, 0, 0, 20, 0, 0, "Ship", 1), Navigator(1, 10000, Power.EMPIRE, 2487, 1000, 1000, 1000), {}))
+        GameCommunication(hub, { if (broken) throw failure else 1L }, { _, id -> person.takeIf { it.character == id } }, { false },
+            { object : CommunicationStore { override fun load(): CommunicationState? = null; override fun save(state: CommunicationState) {} } }).use { service ->
+            service.handle("other", person, 1, byteArrayOf(0x0f, 6), 0) // Starts the messenger that close() has to inform.
+            var now = java.time.Instant.EPOCH
+            val clock = object : java.time.Clock() {
+                override fun getZone() = java.time.ZoneOffset.UTC
+                override fun withZone(zone: java.time.ZoneId): java.time.Clock = this
+                override fun instant() = now
+            }
+            val characters = CharacterCreation(clock = clock, lotteryWindowMillis = 1)
+            characters.apply("user", listOf(1001)); now = now.plusMillis(1)
+            val freed = mutableListOf<String>()
+            val access = object : GameAdmission {
+                override val generation = 1L
+                override val running = true
+                override fun join(account: String, character: CharacterMessages.Generate, connection: String, generation: Long) =
+                    CompletableFuture<Admission>()
+                override fun disconnect(account: String, connection: String) { freed += account }
+            }
+            val tickets = SessionTickets()
+            val game = GameExchange(GameExchange.Role.SESSION, emptyMap(), tickets, "127.0.0.1", 47903, Handshake(b, 2), characters,
+                admission = access, presence = hub, communication = service)
+            game.accept(0x34, initial); game.accept(0x36, confirm)
+            val token = tickets.issue("user", SessionTickets.Purpose.GAME)
+            game.accept(0x30, encrypted(ByteBuffer.allocate(6).putShort(0x20).putInt(token.toInt()).array()))
+            game.accept(0x30, encrypted(hex("0200"), 2)); assertNull(game.accept(0x30, encrypted(hex("0205"), 3)))
+            broken = true
+            assertSame(failure, assertFails { game.close() })
+            assertEquals(listOf("user"), freed); assertEquals(GameExchange.State.CLOSED, game.state)
         }
     }
     @Test fun gameLoginWaitsForActorAdmissionAndRejectsBeforeWorldInitialization() {
