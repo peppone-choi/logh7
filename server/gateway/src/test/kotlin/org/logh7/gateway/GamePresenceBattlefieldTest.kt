@@ -105,6 +105,33 @@ class GamePresenceBattlefieldTest {
         assertEquals(listOf(0x0425), unguarded.flatten().map(::opcode))
     }
 
+    @Test fun queuedDeparturesRecheckTheBattlefieldUnlessTheyEndIt() {
+        val hub = GamePresence()
+        val unguarded = mutableListOf<List<ByteArray>>()
+        val guarded = mutableListOf<Pair<Int, List<ByteArray>>>()
+        hub.update(GamePresence.Member("viewer", character, player, unguarded::add,
+            sendTactical = { grid, _, packets -> guarded += grid to packets }))
+        unguarded.clear()
+        val fighting = snapshot.copy(session = SessionSimulation(SessionRules.load()).snapshot(),
+            navigators = mapOf("pilot" to player))
+        val warp = TacticalMovement(1, 1, 2487, 100, null, recipients, destination = 2488)
+        hub.movement(warp, fighting)
+        assertEquals(listOf(2487 to listOf(0x0425)), guarded.map { it.first to it.second.map(::opcode) })
+        assertTrue(unguarded.isEmpty())
+        guarded.clear()
+
+        hub.strategicMovement(NpcStrategicMovement(1, 1, 2487, 2488, 100, listOf(1), recipients),
+            fighting, WorldBootstrap(galaxy)) { null }
+        assertEquals(listOf(2487 to listOf(0x0425)), guarded.map { it.first to it.second.map(::opcode) })
+        assertEquals(listOf(0x0b0d), unguarded.flatten().map(::opcode))
+        guarded.clear(); unguarded.clear()
+
+        // The last hostile warp leaves the viewer outside tactics but still belongs to the closing screen.
+        hub.movement(warp, fighting.copy(navigators = mapOf("pilot" to player.copy(cpPaused = false, cpRecoveryAt = 100))))
+        assertTrue(guarded.isEmpty())
+        assertEquals(listOf(0x0425), unguarded.flatten().map(::opcode))
+    }
+
     @Test fun delayedImpactDoesNotReachAViewerInAnotherGrid() {
         val impact = TacticalImpact(1, 1010001, TacticalWeapon.BEAM,
             TacticalHit(1, 2487, 100, 1, 2), recipients)

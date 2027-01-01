@@ -4,14 +4,16 @@ mod connection;
 mod download;
 mod graphic_config;
 mod patch;
+mod report;
 mod setup;
 mod signature;
 use config::Config;
+use report::Stage;
 use std::{
     env, fs,
     io::{self, IsTerminal},
     net::SocketAddrV4,
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Command, ExitCode},
 };
 
@@ -31,7 +33,14 @@ fn is_operation(option: Option<&str>) -> bool {
     )
 }
 
-fn run() -> Result<i32, String> {
+/// `launcher.ini`에서 보고를 켰을 때만 주소를 준다. 설정이 없거나 잘못됐으면 보내지 않는다.
+fn report_origin(path: &Path) -> Option<String> {
+    let text = fs::read_to_string(path).ok()?;
+    Config::parse(&text, path.parent()?).ok()?.report_origin
+}
+
+/// 보고를 켠 플레이어의 패치 작업이 실패하면 `failed`에 보낼 주소와 단계를 남긴다.
+fn run(failed: &mut Option<(String, Stage)>) -> Result<i32, String> {
     let mut path = env::current_exe()
         .map_err(|_| "런처 경로를 찾지 못했습니다")?
         .with_file_name("launcher.ini");
@@ -126,7 +135,10 @@ fn run() -> Result<i32, String> {
                     expected.as_deref(),
                     trusted.as_deref(),
                 )
-                .map_err(|error| format!("패치 내려받기: {error}"))?;
+                .map_err(|error| {
+                    *failed = report_origin(&path).map(|origin| (origin, Stage::Download));
+                    format!("패치 내려받기: {error}")
+                })?;
                 println!(
                     "패치 파일 {count}개를 받아 해시를 확인했습니다{}",
                     match (expected.is_some(), trusted.is_some()) {
@@ -183,14 +195,20 @@ fn run() -> Result<i32, String> {
         return Ok(0);
     }
     if let Some(patch) = apply_patch {
-        let count = patch::apply(&config.client_root, &patch, apply_trusted.as_deref())
-            .map_err(|error| format!("패치 적용: {error}"))?;
+        let count = patch::apply(&config.client_root, &patch, apply_trusted.as_deref()).map_err(
+            |error| {
+                *failed = config.report_origin.map(|origin| (origin, Stage::Apply));
+                format!("패치 적용: {error}")
+            },
+        )?;
         println!("패치 파일 {count}개를 적용했습니다");
         return Ok(0);
     }
     if revert_patch {
-        let count = patch::revert(&config.client_root)
-            .map_err(|error| format!("패치 되돌리기: {error}"))?;
+        let count = patch::revert(&config.client_root).map_err(|error| {
+            *failed = config.report_origin.map(|origin| (origin, Stage::Revert));
+            format!("패치 되돌리기: {error}")
+        })?;
         println!("패치 파일 {count}개를 되돌렸습니다");
         return Ok(0);
     }
@@ -226,7 +244,8 @@ fn run() -> Result<i32, String> {
 }
 
 fn main() -> ExitCode {
-    match run() {
+    let mut failed = None;
+    match run(&mut failed) {
         Ok(code) => {
             if code != 0 {
                 eprintln!("게임 종료 코드: {code}");
@@ -235,6 +254,16 @@ fn main() -> ExitCode {
         }
         Err(error) => {
             eprintln!("실행 실패: {error}");
+            if let Some((origin, stage)) = failed {
+                eprintln!(
+                    "{}",
+                    if report::send(&origin, stage) {
+                        "실패 단계와 런처 버전을 운영자에게 알렸습니다"
+                    } else {
+                        "운영자에게 실패를 알리지 못했습니다"
+                    }
+                );
+            }
             ExitCode::FAILURE
         }
     }

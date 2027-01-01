@@ -38,8 +38,10 @@ class OccupationPresenceTest {
         val snapshot=WorldSnapshot(0,0,SessionSnapshot(1,250,0,0,emptyMap(),1,1,null),
             navigators=mapOf("winner" to winner,"loser" to expelled,"far" to far.copy(returnBase=0)),planetStocks=stocks)
         val packets=List(3){mutableListOf<List<ByteArray>>()};val presence=GamePresence()
+        val guarded=mutableListOf<Pair<Int,List<Int>>>()
         listOf(winner,loser,far).forEachIndexed {i,p->presence.update(GamePresence.Member("c$i",people[i],p,packets[i]::add,
-            if(i==1)listOf(BootstrapMessages.OfficeCard(190,1049)) else emptyList()))}
+            if(i==1)listOf(BootstrapMessages.OfficeCard(190,1049)) else emptyList(),sendTactical={grid,_,sent->
+                guarded+=grid to sent.map {ByteBuffer.wrap(it).getShort(4).toInt()};packets[i].add(sent)}))}
         packets.forEach {it.clear()}
         val event=BaseOccupation(1,2487,1049,Allegiance.Country(CountryId(loserCountry)),CountryId(winnerCountry),250,emptyMap(),mapOf("loser" to expelled),
             (0..2).associate {10000+it to "c$it"},camp)
@@ -50,6 +52,11 @@ class OccupationPresenceTest {
         val winnerName=catalog.countries.getValue(winnerCountry).name.take(10)
         val occupationLine="[점령] Here · $winnerName"+(if(camp==1)" 반란군" else "")
         deliver()
+        // Battlefield tables recheck the receiver's grid; public ownership does not.
+        val (battlefield,tables)=guarded.single {(_,opcodes)->0x0442 in opcodes}
+        assertEquals(2487,battlefield)
+        assertTrue(tables.containsAll(listOf(0x0325,0x033b,0x0345)))
+        assertTrue(guarded.flatMap {it.second}.none {it in listOf(0x031f,0x0321,0x0f1d)})
         assertContentEquals(TacticalGroundMessages.occupationFinished(1049,2,camp),messages(0,0x0442).single())
         if(moving) {
             val base=ByteBuffer.wrap(messages(0,0x0345).single())

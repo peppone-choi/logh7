@@ -69,7 +69,7 @@ fun startOpsApi(commands: CommandSink, snapshots: SnapshotSource, port: Int = 47
     users: OpsUsers? = null, backups: StateBackups? = null, galaxy:Galaxy?=null,checklist:Path?=null,countryColors:CountryColorStore?=null,
     /** A path on the state volume (LOGH7_WORLD_STATE_DIR); its file store's free/total space is exported. */
     stateDisk: Path? = null,
-    /** Gateway outcome counters (name without logh7_ -> value), e.g. login_rejected_total. */
+    /** Gateway and launcher-report outcome counters (name without logh7_ -> value), e.g. login_rejected_total. */
     gatewayCounters: (() -> Map<String, Long>)? = null,
     /** World actor queue/tick timing histograms (the same object the engine records into). */
     actorTimings: ActorTimingHistograms? = null,
@@ -392,10 +392,10 @@ internal fun opsMetrics(health: EngineHealth, snapshot: WorldSnapshot, backups: 
         metric("backup_interval_seconds", "gauge", "Scheduled live backup period (0 = manual only).", backups.intervalSeconds())
         metric("backup_failures_total", "counter", "Live backups that failed since start.", backups.failures())
     }
-    // Repeated login/ticket/update/connection failures (counts only; no account names).
+    // Repeated login/ticket/update/connection/launcher failures (counts only; no account names).
     gateway?.forEach { (name, value) ->
         require(Regex("[a-z_]+_total").matches(name)) { "gateway counter name: $name" }
-        metric(name, "counter", "Gateway outcome count since start (${name.removeSuffix("_total").replace('_', ' ')}).", value)
+        metric(name, "counter", "Outcome count since start (${name.removeSuffix("_total").replace('_', ' ')}).", value)
     }
     auditWriteFailures?.let { metric("audit_write_failures_total", "counter", "Failed audit appends or disk syncs since process start.", it) }
     // Retention/capacity (capture directory, audit log): *_total counters, everything else gauges.

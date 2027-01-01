@@ -139,6 +139,11 @@ class PlayerInquiriesTest {
                 assertEquals(503 to "full", post())
                 assertEquals(rejected, post("password" to "wrong"))
                 assertEquals(429 to "retry_later", post())
+                // The password routes share the limit, so the inquiry form adds no guesses.
+                assertEquals(429, client.send(HttpRequest.newBuilder(URI("http://127.0.0.1:$port/recovery-code")).header("X-Logh7-Portal", "1")
+                    .header("Content-Type", "application/x-www-form-urlencoded")
+                    .POST(HttpRequest.BodyPublishers.ofString("account=pilot&currentPassword=wrong")).build(),
+                    HttpResponse.BodyHandlers.discarding()).statusCode())
                 elapsed.set(60_000_000_000L)
                 store.complete(1)
                 assertEquals(201 to "received:3", post())

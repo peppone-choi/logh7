@@ -8,3 +8,7 @@ session=1
 credential=dummy
 # true: 계정·인증 문자열 입력 UI를 사용합니다.
 login_ui=false
+# true: 패치 내려받기·적용·되돌리기가 실패하면 실패 단계와 런처 버전만 포털에 보냅니다. 기본값은 false입니다.
+report_failures=false
+# 보고를 받을 포털 주소(운영자 안내, 경로 없이).
+#report_url=https://portal.example

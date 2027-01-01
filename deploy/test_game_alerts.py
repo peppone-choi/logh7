@@ -8,6 +8,7 @@
    Alertmanager routes every alert to a local webhook that stands in for the operator receiver.
 3. Injections and the alerts the operator receiver must get, in order:
    - six update exchanges start and drop     -> LOGH7UpdateFailuresHigh (a completed one and a bare TCP connect are not failures)
+   - six launcher failure reports arrive     -> LOGH7LauncherPatchFailuresHigh (an unknown stage is refused and not counted)
    - the volume is small from the start      -> LOGH7StateDiskCritical
    - the volume is filled until writes fail  -> LOGH7EngineStorageFailed (engine stops committing)
    - the server process is stopped           -> LOGH7GameServerUnreachable
@@ -16,6 +17,7 @@ The report (result.json) records which alerts arrived and when. Thresholds are t
 import argparse
 import json
 import os
+import secrets
 import shutil
 import socket
 import subprocess
@@ -23,6 +25,7 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -31,6 +34,7 @@ from pathlib import Path
 DEPLOY = Path(__file__).resolve().parent
 RULES = DEPLOY / "prometheus" / "game-alerts.yml"
 RULE_TESTS = DEPLOY / "prometheus" / "game-alerts.test.yml"
+OPS_TOKEN = secrets.token_hex(16)  # the player API, which takes launcher reports, needs authenticated ops access
 
 
 def free_port() -> int:
@@ -66,7 +70,7 @@ class Receiver:
         return any(e["alertname"] == name and e["status"] == "firing" for e in self.events)
 
 
-def http(url: str, timeout: float = 2) -> str:
+def http(url: str | urllib.request.Request, timeout: float = 2) -> str:
     with urllib.request.urlopen(url, timeout=timeout) as response:
         return response.read().decode("utf-8")
 
@@ -84,7 +88,8 @@ def wait(what: str, condition, limit: float) -> float:
 
 
 def metric(ops: int, name: str) -> float | None:
-    for line in http(f"http://127.0.0.1:{ops}/metrics").splitlines():
+    request = urllib.request.Request(f"http://127.0.0.1:{ops}/metrics", headers={"Authorization": f"Bearer {OPS_TOKEN}"})
+    for line in http(request).splitlines():
         if line.startswith(name + " "):
             return float(line.split()[1])
     return None
@@ -118,6 +123,17 @@ def update_exchange(port: int, complete: bool) -> None:
             assert conn.recv(4) == b"\x00\x02\x68\x22"
 
 
+def launcher_report(port: int, stage: str) -> int:
+    """One launcher failure report as the player portal forwards it; returns the HTTP status."""
+    request = urllib.request.Request(f"http://127.0.0.1:{port}/launcher-failure", data=f"stage={stage}&version=0.1.0".encode(),
+                                     headers={"X-Logh7-Portal": "1", "Content-Type": "application/x-www-form-urlencoded"})
+    try:
+        with urllib.request.urlopen(request, timeout=5) as response:
+            return response.status
+    except urllib.error.HTTPError as error:
+        return error.code
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--prometheus", required=True)
@@ -141,7 +157,7 @@ def main() -> None:
     session = volume / "session"
     session.mkdir(parents=True, exist_ok=True)
     receiver = Receiver()
-    ports = {name: free_port() for name in ("game", "ops", "update", "session", "prometheus", "alertmanager")}
+    ports = {name: free_port() for name in ("game", "ops", "update", "session", "registration", "prometheus", "alertmanager")}
     (work / "alertmanager.yml").write_text(f"""route:
   receiver: operator
   group_by: [alertname]
@@ -165,6 +181,8 @@ alerting:
 scrape_configs:
   - job_name: game-server
     metrics_path: /metrics
+    authorization:
+      credentials: {OPS_TOKEN}
     static_configs:
       - targets: ["127.0.0.1:{ports['ops']}"]
 """, encoding="utf-8")
@@ -184,10 +202,14 @@ scrape_configs:
                                "--cluster.listen-address="])
         start("prometheus", [args.prometheus, f"--config.file={work / 'prometheus.yml'}",
                              f"--storage.tsdb.path={work / 'tsdb'}", f"--web.listen-address=127.0.0.1:{ports['prometheus']}"])
+        (work / "accounts.properties").touch()
         env = {**os.environ, "LOGH7_GAME_PORT": str(ports["game"]), "LOGH7_OPS_PORT": str(ports["ops"]),
                "LOGH7_UPDATE_PORT": str(ports["update"]), "LOGH7_SESSION_PORT": str(ports["session"]),
                "LOGH7_BIND_ADDRESS": "127.0.0.1", "LOGH7_OPS_BIND": "127.0.0.1",
-               "LOGH7_SESSION_STORE_DIR": str(session)}
+               "LOGH7_SESSION_STORE_DIR": str(session), "LOGH7_OPS_TOKEN": OPS_TOKEN,
+               "LOGH7_OPS_AUDIT_FILE": str(work / "ops-audit.jsonl"),
+               "LOGH7_ACCOUNTS_FILE": str(work / "accounts.properties"),
+               "LOGH7_REGISTRATION_PORT": str(ports["registration"])}
         server = start("game-server", [args.java, "-Xmx256m", "-cp", str(Path(args.server_dist) / "lib" / "*"),
                                        "org.logh7.app.MainKt"], env)
         ops = ports["ops"]
@@ -213,6 +235,17 @@ scrape_configs:
                                                  and metric(ops, "logh7_update_completed_total") == 1, 30)
         result["update_failures_seconds"] = wait("LOGH7UpdateFailuresHigh at the operator receiver",
                                                  lambda: receiver.firing("LOGH7UpdateFailuresHigh"), 180)
+
+        # Launcher reports, two per patch stage; an unknown stage adds nothing.
+        stages = ("download", "apply", "revert")
+        wait("Prometheus to scrape the launcher counters at 0", lambda: all(
+            scraped(f"logh7_launcher_patch_{stage}_failed_total == 0") for stage in stages), 60)
+        assert launcher_report(ports["registration"], "other") == 400
+        for stage in stages * 2:
+            assert launcher_report(ports["registration"], stage) == 200
+        assert [metric(ops, f"logh7_launcher_patch_{stage}_failed_total") for stage in stages] == [2, 2, 2]
+        result["launcher_failures_seconds"] = wait("LOGH7LauncherPatchFailuresHigh at the operator receiver",
+                                                   lambda: receiver.firing("LOGH7LauncherPatchFailuresHigh"), 180)
 
         result["disk_critical_seconds"] = wait("LOGH7StateDiskCritical at the operator receiver",
                                                lambda: receiver.firing("LOGH7StateDiskCritical"), 180)

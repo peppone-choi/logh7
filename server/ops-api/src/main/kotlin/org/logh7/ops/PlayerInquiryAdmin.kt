@@ -57,12 +57,17 @@ internal fun StringBuilder.playerInquirySection(control: PlayerInquiryAdmin, esc
             append("<p>런처 오류</p><pre style=\"white-space:pre-wrap\">").append(esc(inquiry.launcherError)).append("</pre>")
     }
     append("<h2>플레이어 문의</h2><p>미처리 ").append(open.size).append("건. 시각은 UTC다.")
-    if (open.size > SHOWN_OPEN) append(" 오래된 ").append(SHOWN_OPEN).append("건을 먼저 보여 준다.")
+    if (open.size > SHOWN_OPEN) append(" 오래된 ").append(SHOWN_OPEN).append("건을 먼저 보여 주고 나머지는 접어 둔다.")
     append("</p>")
     if (open.isNotEmpty()) {
         append("<form method=\"post\" action=\"/admin/inquiry/complete\"><label>운영자 <input name=\"operator\" pattern=\"[A-Za-z0-9._-]{1,64}\" required></label> ")
         append("<label>문의 번호 <input name=\"inquiry\" type=\"number\" min=\"1\" required></label> <button>처리 완료</button></form>")
         open.take(SHOWN_OPEN).forEach(::item)
+        if (open.size > SHOWN_OPEN) {
+            append("<details><summary>나머지 미처리 문의</summary>")
+            open.drop(SHOWN_OPEN).forEach(::item)
+            append("</details>")
+        }
     }
     if (completed.isNotEmpty()) {
         append("<details><summary>최근 처리한 문의</summary>")
