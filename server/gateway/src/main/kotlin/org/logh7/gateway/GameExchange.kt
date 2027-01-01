@@ -863,6 +863,16 @@ class GameExchange(
     /** U-25 defection ends the connection after its reply; the client reconnects on the new side. */
     @Volatile private var defectedLogout=false
     private fun recoveryVersion(account: String) = (accounts as? FileAccounts)?.recoveryVersion(account) ?: 0L
+    private fun sanctionEnd(kind: AccountSanctions.Kind, account: String) = (accounts as? FileAccounts)?.sanctions?.until(kind, account)
+    /** Operator chat ban of this account as one line for its own chat box, or null when it may speak. */
+    private fun muteNotice(account: String): String? = sanctionEnd(AccountSanctions.Kind.MUTE, account)?.let { end ->
+        val minutes = ((end - System.currentTimeMillis()).coerceAtLeast(1) + 59_999) / 60_000
+        "[운영] 채팅 금지 중입니다. 남은 시간 " + when {
+            minutes >= 2880 -> "${(minutes + 1439) / 1440}일"
+            minutes >= 120 -> "${(minutes + 59) / 60}시간"
+            else -> "${minutes}분"
+        }
+    }
     private fun recovered(ticket: SessionTickets.Ticket) = recoveryVersion(ticket.account) != ticket.recoveryVersion
     internal fun accountRecovered() = ticket?.let(::recovered) == true
     internal fun sessionGenerationChanged() = ticket?.purpose == SessionTickets.Purpose.GAME && admission != null &&
@@ -2138,6 +2148,7 @@ class GameExchange(
                         if (message.text.isBlank()) return null
                         if(handleBaseClaim(identity.account,character,message.text) ||
                             handleFounding(identity.account,character,message.text))return null
+                        muteNotice(identity.account)?.let { ChatMessages.spot(ChatMessages.Spot(message.characterId, it), gameSeconds()) } ?:
                         presence.gridChat(connection, message, gameSeconds())
                     }
                     0x0f1d -> {
@@ -2148,6 +2159,7 @@ class GameExchange(
                         if (message.text.isBlank()) return null
                         if(handleBaseClaim(identity.account,character,message.text) ||
                             handleFounding(identity.account,character,message.text))return null
+                        muteNotice(identity.account)?.let { ChatMessages.spot(ChatMessages.Spot(message.characterId, it), gameSeconds()) } ?:
                         presence.spotChat(connection, message, gameSeconds())
                     }
                     0x0f13 -> {
@@ -2184,6 +2196,10 @@ class GameExchange(
                         }
                         check(gameStarted && communication!=null)
                         if(opcode !in listOf(0x0f04,0x0f06))check(worldInitialized)
+                        // Duty mail (a held card as sender) is part of play and stays open to a muted account.
+                        if(opcode==0x0f0f || opcode==0x0f10 && org.logh7.protocol.MailMessages.item(body).sender.personal)
+                            muteNotice(identity.account)?.let {
+                                return handshake.stageAll(listOf(org.logh7.protocol.MailMessages.rejected(opcode,it)),clearHeader=0) }
                         val owner=checkNotNull(communicationIdentity(characters,checkNotNull(currentCharacter(identity.account)).id.toInt(),navigation?.snapshot()))
                         require(owner.account==identity.account)
                         pendingWorld=communication.submit(connection,owner,checkNotNull(generation),body,gameSeconds())
@@ -3333,9 +3349,10 @@ class GameExchange(
                 val expected = accounts[request.account]
                 // A maintenance refusal is counted by the gate only, so a planned closure does not trip the login-failure alert.
                 val closed = maintenance?.refuses() == true
-                val accepted = !closed && expected != null && AccountPassword.matches(expected, request.credential) &&
+                val suspended = !closed && expected != null && sanctionEnd(AccountSanctions.Kind.SUSPENSION, request.account) != null
+                val accepted = !closed && !suspended && expected != null && AccountPassword.matches(expected, request.credential) &&
                     version == recoveryVersion(request.account)
-                if (!closed) (if (accepted) counters?.loginAccepted else counters?.loginRejected)?.incrementAndGet()
+                if (!closed) (if (accepted) counters?.loginAccepted else if (suspended) counters?.loginSuspended else counters?.loginRejected)?.incrementAndGet()
                 val reply =if (accepted) LoginMessages.success(sessionAddress, sessionPort, tickets.issue(request.account,sessionId=sessionId,recoveryVersion=version)) else LoginMessages.failure()
                 state = if (accepted) State.AUTHENTICATED else State.REJECTED
                 handshake.stageAll(listOf(reply))

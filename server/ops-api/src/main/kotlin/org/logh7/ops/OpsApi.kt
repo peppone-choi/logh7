@@ -81,6 +81,8 @@ fun startOpsApi(commands: CommandSink, snapshots: SnapshotSource, port: Int = 47
     facilityDefinitions:FacilityDefinitionStore?=null,publishedFacilities:PublishedFacilityDefinitions?=null,
     facilityCommands:FacilityCommandCatalog=FacilityCommandCatalog.UNCONNECTED,countryImages:CountryImageStore?=null,
     playerConnections: PlayerConnectionAdmin? = null,
+    /** Timed suspensions and chat bans; like disconnecting, only with an operator login and an audit file. */
+    accountSanctions: AccountSanctionAdmin? = null,
     npcDialogueStore:NpcFleetDialogueStore?=null,publishedNpcDialogue:PublishedNpcFleetDialogue=PublishedNpcFleetDialogue(),
     originalCandidateStore:OriginalCandidateStore?=null,originalCandidates:PublishedOriginalCandidates=PublishedOriginalCandidates()): AutoCloseable {
     require(token == null || token.length >= 16) { "ops token must be at least 16 characters" }
@@ -88,6 +90,7 @@ fun startOpsApi(commands: CommandSink, snapshots: SnapshotSource, port: Int = 47
     require(token != null || users != null || java.net.InetAddress.getByName(host).isLoopbackAddress) {
         "a non-loopback ops bind requires LOGH7_OPS_TOKEN or LOGH7_OPS_USERS_FILE" }
     val connectionAdmin = playerConnections.takeIf { audit != null && (token != null || users != null) }
+    val sanctionAdmin = accountSanctions.takeIf { audit != null && (token != null || users != null) }
     val server = embeddedServer(Netty, host = host, port = port) {
         intercept(io.ktor.server.application.ApplicationCallPipeline.Plugins) {
             if ((token != null || users != null) && call.request.local.uri.substringBefore('?') != "/health") {
@@ -105,6 +108,7 @@ fun startOpsApi(commands: CommandSink, snapshots: SnapshotSource, port: Int = 47
         routing {
             worldEditorRoutes(commands,snapshots,port,audit,galaxy)
             countryColorRoutes(countryColors,port,audit)
+            accountSanctionRoutes(sanctionAdmin,port,audit)
             countryDefinitionRoutes(countryDefinitions,port,audit)
             countryImageRoutes(countryImages,countryDefinitions,port,audit)
             facilityDefinitionRoutes(facilityDefinitions,publishedFacilities,galaxy,facilityCommands,port,audit)
@@ -122,7 +126,7 @@ fun startOpsApi(commands: CommandSink, snapshots: SnapshotSource, port: Int = 47
             get("/snapshot") { call.respondText(snapshots.snapshot().toString()) }
             get("/admin") {
                 call.respondText(opsAdminPage(snapshots.health(), snapshots.snapshot(), accounts?.names(), backups, maintenance,
-                    connectionAdmin), io.ktor.http.ContentType.Text.Html)
+                    connectionAdmin, sanctionAdmin), io.ktor.http.ContentType.Text.Html)
             }
             get("/admin/text") { call.respondRedirect("/admin/text/") }
             get("/admin/text/") {
@@ -407,7 +411,7 @@ internal fun opsMetrics(health: EngineHealth, snapshot: WorldSnapshot, backups: 
 /** Operator page (loopback, optional token). Its buttons post to the audited admin routes. */
 internal fun opsAdminPage(health: EngineHealth, snapshot: WorldSnapshot, accounts: List<String>? = null,
     backups: StateBackups? = null, maintenance: MaintenanceControl? = null,
-    connectionAdmin: PlayerConnectionAdmin? = null): String = buildString {
+    connectionAdmin: PlayerConnectionAdmin? = null, sanctions: AccountSanctionAdmin? = null): String = buildString {
     fun esc(value: Any?) = value.toString().replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
     fun row(vararg cells: Any?) { append("<tr>"); cells.forEach { append("<td>").append(esc(it)).append("</td>") }; append("</tr>") }
     val session = snapshot.session
@@ -466,5 +470,6 @@ internal fun opsAdminPage(health: EngineHealth, snapshot: WorldSnapshot, account
         append("<form method=\"post\" action=\"/admin/account/remove\">").append(operator)
             .append("계정 <input name=\"account\" required> <button>삭제</button></form>")
     }
+    if (sanctions != null) accountSanctionSection(sanctions, ::esc)
     append("<p>최신 값은 새로 고침으로 다시 읽는다.</p></body></html>")
 }

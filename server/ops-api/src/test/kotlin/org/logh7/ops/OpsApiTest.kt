@@ -311,6 +311,53 @@ class OpsApiTest {
         assertEquals("pilot:$old", auditRows.single { it["details"]?.startsWith("pilot:") == true }["details"])
     }
 
+    @Test fun sanctionsNeedAnOperatorLoginAReasonAndAPeriodAndAreAudited() {
+        val running = Collections.synchronizedMap(linkedMapOf<Pair<String, AccountSanctionAdmin.Kind>, Long>())
+        val control = object : AccountSanctionAdmin {
+            override fun active() = synchronized(running) { running.map { (key, end) -> AccountSanctionAdmin.Active(key.first, key.second, end) } }
+            override fun start(account: String, kind: AccountSanctionAdmin.Kind, minutes: Long) =
+                (account == "pilot").also { if (it) running[account to kind] = 1_793_000_000L + minutes * 60 }
+            override fun lift(account: String, kind: AccountSanctionAdmin.Kind) = running.remove(account to kind) != null
+        }
+        val port = ServerSocket(0, 0, InetAddress.getByName("127.0.0.1")).use { it.localPort }
+        val token = "synthetic-ops-token"
+        HttpClient.newHttpClient().use { client ->
+            fun send(body: String?, authenticated: Boolean = true, origin: String = "http://127.0.0.1:$port"): HttpResponse<String> {
+                val builder = HttpRequest.newBuilder(URI("http://127.0.0.1:$port/admin" + if (body == null) "" else "/account/sanction"))
+                    .timeout(Duration.ofSeconds(10))
+                if (authenticated) builder.header("Authorization", "Bearer $token")
+                if (body != null) builder.header("Origin", origin).header("Content-Type", "application/x-www-form-urlencoded")
+                    .POST(HttpRequest.BodyPublishers.ofString("operator=op1&$body"))
+                return client.send(builder.build(), HttpResponse.BodyHandlers.ofString())
+            }
+            val mute = "account=pilot&mode=start&kind=mute&minutes=60&reason=spam"
+            OpsAudit.open(file, clock).use { audit ->
+                startOpsApi(Sink(), snapshots, port, audit, token = token, accountSanctions = control).use {
+                    assertEquals(401, send(mute, authenticated = false).statusCode())
+                    assertEquals(403, send(mute, origin = "https://other.test").statusCode())
+                    for (bad in listOf(mute.replace("60", "0"), mute.replace("60", "9999999"), mute.replace("spam", ""),
+                        mute.replace("kind=mute", "kind=ban"), mute.replace("pilot", "%3Cb%3E"))) assertEquals(400, send(bad).statusCode(), bad)
+                    assertEquals(404, send(mute.replace("pilot", "ghost")).statusCode())
+                    assertTrue(running.isEmpty())
+                    assertEquals(200, send(mute).statusCode())
+                    val page = send(null).body()
+                    assertTrue("<td>pilot</td><td>채팅 금지</td><td>2026-10-26T" in page)
+                    val lift = "account=pilot&mode=lift&kind=mute&reason=ok"
+                    assertEquals(200, send(lift).statusCode())
+                    assertEquals(404, send(lift).statusCode())
+                }
+                startOpsApi(Sink(), snapshots, port, audit, accountSanctions = control).use {
+                    assertFalse("/admin/account/sanction" in send(null, authenticated = false).body())
+                    assertEquals(503, send(mute, authenticated = false).statusCode())
+                }
+            }
+        }
+        assertTrue(running.isEmpty())
+        val audited = rows()
+        assertEquals(List(5) { "INVALID" } + listOf("NOT_FOUND", "CHANGED", "CHANGED", "NOT_FOUND"), audited.mapNotNull { it["outcome"] })
+        assertEquals(1, audited.count { it["details"] == "pilot start mute 60m spam" })
+    }
+
     @Test fun backupRoutesAreAuditedAndReportTheLastSuccess() {
         var taken = 0
         val backups = object : StateBackups {

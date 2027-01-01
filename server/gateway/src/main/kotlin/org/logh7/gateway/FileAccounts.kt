@@ -21,6 +21,8 @@ class FileAccounts(private val path: Path, private val reserveRemovedNames: Bool
     private var loadedAt: java.nio.file.attribute.FileTime? = null
     private var current: Map<String, String> = emptyMap()
     private val recoveryVersions = ConcurrentHashMap<String, Long>()
+    /** Timed operator sanctions of these accounts, in their own file beside the account file. */
+    val sanctions = AccountSanctions(path.resolveSibling(path.fileName.toString() + ".sanctions"))
 
     companion object {
         // Older readers accept this hash prefix and reject the deliberately incomplete hash.
@@ -126,6 +128,24 @@ class FileAccounts(private val path: Path, private val reserveRemovedNames: Bool
         writeAndRevoke(next, account)
         return true
     }
+
+    /** Refuses logins for [minutes] and revokes live connections and unused tickets; false without such an account. */
+    @Synchronized fun suspendLogin(account: String, minutes: Long): Boolean {
+        if (!containsKey(account)) return false
+        // The stored suspension comes first: a login that reads the new version also sees the suspension.
+        sanctions.start(AccountSanctions.Kind.SUSPENSION, account, minutes)
+        recoveryVersions.merge(account, 1L, Long::plus)
+        return true
+    }
+
+    /** Refuses chat, messenger text and personal mail for [minutes]; play continues. False without such an account. */
+    @Synchronized fun mute(account: String, minutes: Long): Boolean {
+        if (!containsKey(account)) return false
+        sanctions.start(AccountSanctions.Kind.MUTE, account, minutes)
+        return true
+    }
+
+    @Synchronized fun lift(kind: AccountSanctions.Kind, account: String) = sanctions.lift(kind, account)
 
     private fun write(accounts: Map<String, String>) {
         val properties = Properties().apply { accounts.forEach { (k, v) -> setProperty(k, v) } }
