@@ -50,6 +50,34 @@ data class TacticalCommandState(val orders:List<TacticalQueuedCommand> = emptyLi
         const val MAX_ENTRY_AUTHORITY=999_999
         /** Rows keyed by a unit or a character outlive their battle, so a long session can hold far more than one battle's. */
         const val MAX_ROWS=999_999
+        private const val FIRST_FLAGSHIP=1_000_000
+        /**
+         * Drops the rows of units and outfits that no longer exist, so an old world does not grow with its losses.
+         * A sunk ship stays in its outfit for replenishment and a flagship ID follows its character: both keep theirs.
+         * Formations are keyed by character, and the air phase lands wings itself to restore a slowed target.
+         */
+        internal fun withoutGoneUnits(stocks:PlanetStocks):PlanetStocks {
+            val c=stocks.tacticalCommands
+            val discipline=stocks.discipline.filterKeys {it in stocks.outfits}
+            val airTraining=stocks.airTraining.filterKeys {it in stocks.outfits}
+            var commands=c
+            if(c.morale.isNotEmpty() || c.authority.isNotEmpty() || c.entryAuthority.isNotEmpty() || c.formationLeaders.isNotEmpty()) {
+                val units=PirateActions.ids(stocks).toHashSet()
+                for(outfit in stocks.outfits.values) {
+                    outfit.activeShips?.values?.forEach {units+=it.id}
+                    outfit.activeGround?.values?.forEach {units+=it.id}
+                }
+                fun exists(id:Int)=id>FIRST_FLAGSHIP || id in units
+                val morale=c.morale.filterKeys(::exists);val authority=c.authority.filterKeys(::exists)
+                val entry=c.entryAuthority.filterKeys(::exists)
+                val leaders=c.formationLeaders.filter {(unit,leader)->exists(unit) && exists(leader)}
+                if(morale.size!=c.morale.size || authority.size!=c.authority.size || entry.size!=c.entryAuthority.size ||
+                    leaders.size!=c.formationLeaders.size)
+                    commands=c.copy(morale=morale,authority=authority,entryAuthority=entry,formationLeaders=leaders)
+            }
+            return if(commands===c && discipline.size==stocks.discipline.size && airTraining.size==stocks.airTraining.size)stocks
+                else stocks.copy(tacticalCommands=commands,discipline=discipline,airTraining=airTraining)
+        }
     }
     init {require(orders.size<=1000 && listOf(morale.size,authority.size,formations.size,missions.size,proposals.size,air.size,ranks.size,merits.size).all {it<=MAX_ROWS} &&
         morale.all {(id,v)->id>0 && v in 0..100} && authority.all {(id,v)->id in 1..999999 && v>0} &&

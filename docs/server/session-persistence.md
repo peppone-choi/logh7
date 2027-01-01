@@ -23,11 +23,56 @@ append/force/checkpoint 오류 시 엔진 상태와 성공 ACK, 이벤트를 게
 
 ## 형식과 복원
 
-schema 1, 모든 `SessionRules` 필드의 SHA-256 fingerprint, 길이 제한 8 MiB, frame payload SHA-256을 사용한다. Java 객체 역직렬화는 사용하지 않는다. checkpoint는 genesis, cutSeq와 해당 전체 상태를 담는다. 256개 기록마다 임시 파일을 force하고 atomic rename한다. 기본 REQUIRED 모드에서는 디렉터리도 force한다. 단일 writer 파일 lock을 유지한다.
+모든 `SessionRules` 필드의 SHA-256 fingerprint, 길이 제한 8 MiB, frame payload SHA-256을 사용한다. Java 객체 역직렬화는 사용하지 않는다. 기록과 첫 구간의 checkpoint는 형식 3, 기준점이 있는 checkpoint는 형식 4다. 형식 1~4를 읽는다. 단일 writer 파일 lock을 유지한다.
 
-저널은 시작 순번 1부터 엄격하게 읽는다. 인접한 동일 순번·동일 바이트의 중복은 한 번만 적용한다. 다른 중복, 순서 역전, 누락, 부분 tail, checksum/schema/rules 불일치, 재계산한 상태·입장 판정·이벤트 불일치는 부팅을 중단한다. 손상된 tail을 자동으로 자르지 않는다. checksum은 우발적 손상 검사이며 인증 서명이 아니다.
+### 파일과 한도
 
-현재 버전은 저널을 삭제·압축하지 않는다. 부팅 시 전체 저널을 스트리밍 검증하고 checkpoint의 cut 상태를 대조한 뒤 후속 명령을 적용하므로, 기록 수에 비례한 부팅 시간이 든다. checkpoint가 있다고 이전 구간 검증을 건너뛰는 최적화는 아직 없다. 실제 운영의 보관/compaction 정책과 DB 마이그레이션은 후속 작업이다.
+| 파일 | 내용 |
+|---|---|
+| `session.checkpoint` | 재생을 시작할 기준 상태와 그 순번(`baseSeq`), 대조할 `cutSeq`의 상태. 첫 구간의 기준은 genesis(순번 0)다 |
+| `session.journal` | 1번 기록부터 시작하는 첫 구간. 옛 형식의 저널과 같은 파일이다 |
+| `session.journal.<20자리 순번>` | 그 순번의 기록부터 시작하는 다음 구간 |
+| `session.checkpoint.previous` | 지난 구간의 기준점. 지난 구간의 마지막 상태를 함께 담는다 |
+
+구간은 기록 16,384개(접속이 없을 때 약 68분)나 32 MiB 중 먼저 닿는 쪽에서 바뀐다. 지금 구간과 바로 앞 구간만 남기고 그 이전은 지운다. 저널은 64 MiB에 마지막 기록 하나씩을 더한 크기를 넘지 않는다. 지우지 못한 파일(Windows에서 백업이나 검사 프로그램이 잡고 있을 때)은 다음 전환 때 다시 지운다. 저널 크기는 [지표와 경보](../ops/alerts.md)로 본다.
+
+기록은 매 정산마다 남긴다. 접속이 없어도 정산마다 경과 시간이 바뀌므로 건너뛰면 강제 종료 뒤 시계가 그만큼 되돌아간다. 크기는 구간 정리로 제한한다.
+
+checkpoint는 기록 256개마다, 그리고 구간을 바꿀 때 쓴다. 임시 파일을 force하고 다시 읽어 대조한 뒤 atomic rename한다. 기본 REQUIRED 모드에서는 디렉터리도 force한다.
+
+### 구간 전환
+
+마지막 기록을 force한 뒤 다음 순서로 바꾼다. 4의 rename이 전환의 확정이다.
+
+1. 지금 기준점과 마지막 상태를 `session.checkpoint.previous`에 쓴다.
+2. 다음 순번의 빈 구간 파일을 만들고 force한다.
+3. 마지막 상태를 새 기준점으로 삼은 checkpoint를 임시 파일에 쓰고 대조한다.
+4. `session.checkpoint`로 rename한다.
+5. 지난 구간보다 앞선 구간을 지운다.
+
+2와 4 사이에서 멈췄으면 옛 기준점부터 두 구간을 이어 재생하고, 새 기록을 받기 전에 전환을 마친다.
+
+### 기동 검사
+
+기준점 다음 순번의 구간부터 엄격하게 읽는다. 인접한 동일 순번·동일 바이트의 중복은 한 번만 적용한다. 다른 중복, 순서 역전, 누락, 빠진 구간, 부분 tail, checksum/schema/rules 불일치, 재계산한 상태·입장 판정·이벤트 불일치는 부팅을 중단한다. 손상된 tail을 자동으로 자르지 않는다. checksum은 우발적 손상 검사이며 인증 서명이 아니다.
+
+`session.checkpoint.previous`도 매번 읽는다. 손상됐거나 지난 구간의 마지막 상태가 지금 기준점과 다르면 중단한다. 지난 구간의 저널 본문은 평소 기동에서 읽지 않으며, 아래 복구와 `server_release.py --session` 검사에서 읽는다.
+
+### checkpoint가 손상됐을 때
+
+자동으로 이전 기준점을 쓰지 않는다. 서버는 `Cannot use session.checkpoint`로 기동을 멈추고 파일을 그대로 둔다. 운영자가 다음과 같이 복구한다.
+
+1. 서버를 멈춘 채 세션 폴더 전체를 복사해 둔다.
+2. `session.checkpoint`를 `session.checkpoint.damaged`로 이름을 바꾼다.
+3. `session.checkpoint.previous`를 `session.checkpoint`로 이름을 바꾼다.
+4. 서버를 시작한다. 지난 구간과 지금 구간을 이어 재생하므로 확정된 기록을 잃지 않는다. 기동하면서 두 checkpoint를 다시 만든다.
+
+`session.checkpoint.previous`만 손상됐으면 그 파일을 다른 이름으로 옮기고 시작한다. 다음 전환 때 다시 만든다. 둘 다 손상됐거나 구간 파일이 손상됐으면 [백업](../ops/backup.md)에서 복원한다. 첫 구간(`session.checkpoint.previous`가 아직 없음)의 checkpoint 손상도 백업에서 복원한다.
+
+### 옛 저장과 되돌리기
+
+- 기준점이 없는 옛 저장(형식 1~3)은 그대로 연다. 첫 기동은 저널 전체를 재생하므로 기록 수만큼 걸린다. 이미 한도를 넘었으면 다음 기록에서 첫 전환을 하고, 옛 `session.journal`은 그다음 전환 때 지운다. 그때까지 디스크 여유가 필요하다.
+- 첫 전환 전에는 저장 형식이 그대로여서 이전 서버로 되돌릴 수 있다. 첫 전환 뒤에는 이전 서버가 `Unsupported session schema`로 열지 않고, `server_release.py`의 `activate`·`rollback`도 `--session` 검사에서 거부한다. 되돌리려면 전환 전 백업을 복원한다.
 
 복구 과정에서는 참가자와 제외 기록을 유지하고 online=false, connection=null 변경을 별도 `RecoverConnections` 기록으로 강제 저장한다. 원래 전투 이벤트 순서를 위해 map 삽입 순서도 보존한다. 복구된 elapsed를 ticker의 새 원점에 더하고 restartAt도 복원한다. 서버 정지 시간은 게임 시간을 자동 진행시키지 않는다. 정상 종료는 actor queue를 비운 다음 파일 lock을 닫는다.
 
@@ -36,6 +81,8 @@ schema 1, 모든 `SessionRules` 필드의 SHA-256 fingerprint, 길이 제한 8 M
 전체 상태와 후속 advance 이벤트 동등성, 종료/세대 재시작, 입장 규칙, checkpoint cut, 동일/다른 중복, 순번 누락/역전, checksum/schema/rules 불일치, 잘못된 결과 상태/입장/이벤트, 부분 tail, writer 중복과 실제 checkpoint 경로 오류를 검사한다. 실제 `EngineGameAdmission` future가 append와 force 사이에서 미완료임을 확인하고, `GameExchange`의 암호화된 성공 ACK가 force 뒤에만 생성되는 것과 저장 오류의 성공 ACK 0건을 검사한다. 이 검사는 합성 프로토콜 교환이며 원본 클라이언트 실행/새 TCP 연결 시험은 아니다.
 
 별도로 생성한 JVM을 다음 다섯 지점에서 `destroyForcibly`로 종료하고 새로운 JVM을 실행했다: append 전, append 후 force 전, force 후 상태 게시 전, checkpoint force 후 rename 전, checkpoint rename 후. 새 프로세스에서 전체 상태 hash와 접속 정리·재입장·후속 advance 후 전체 상태 hash를 비교했다. append 후 force 전 기록이 살아남은 것은 이번 프로세스 종료 관측이며 전원 장애 내구성 보증으로 확대하지 않는다.
+
+구간 전환은 `SessionSegmentTest`와 `SessionCrashTest`가 확인한다. 지난 checkpoint의 force·rename, 새 구간 생성, 새 기준점의 force·rename, 옛 구간 삭제의 여섯 지점에서 자식 JVM을 강제 종료하고 새 JVM에서 전체 상태를 대조했다. 모든 지점에서 예외를 넣은 뒤 재개방과 후속 구간 전환, 옛 단일 저널의 이행, 손상·부분 tail·빠진 구간의 거부, 위 복구 절차, 실행 중 백업본의 재개방도 확인한다.
 
 기본 `DirectorySync.REQUIRED`는 파일·디렉터리 force와 atomic move를 사용하고 지원하지 않는 파일시스템의 오류를 숨기지 않는다. Windows NIO는 디렉터리 `FileChannel.open(..., READ)`를 지원하지 않아 기본 모드의 시작이 실패한다. 로컬 Windows 연습에는 `LOGH7_SESSION_DIRECTORY_SYNC=files-only`를 **명시**해 `FILE_CONTENTS_ONLY`를 선택할 수 있다. 이때 파일 내용의 force·원자적 교체·체크섬·단일 writer·저장 후 ACK는 유지하지만 디렉터리 엔트리의 전원 장애 내구성은 OS/파일시스템에 맡긴다. 시작 로그에도 이 제한을 표시한다. 기본값이 자동으로 약해지거나 Linux 오류를 삼키는 방식은 아니다.
 

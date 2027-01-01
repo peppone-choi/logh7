@@ -376,7 +376,8 @@ internal fun startGameRuntime(environment:RuntimeEnvironment,lobby:org.logh7.gat
                 override fun refusedLogins() = gateway.maintenance.refused.get()
             },
             storage={ captureRetention?.metrics().orEmpty() + gateway.counters.gauges() + listOfNotNull(auditPath?.takeIf { java.nio.file.Files.isRegularFile(it) }
-                ?.let { "audit_file_bytes" to java.nio.file.Files.size(it) }) },
+                ?.let { "audit_file_bytes" to java.nio.file.Files.size(it) }) +
+                org.logh7.persistence.StorageSizes.metrics(sessionDirectory, environment["LOGH7_WORLD_STATE_DIR"]?.let { Path.of(it) }, navigationPath, stockPath) },
             checklist=environment["LOGH7_CHECKLIST_FILE"]?.let {Path.of(it)} ?: listOf(Path.of("docs/IMPLEMENTATION-CHECKLIST.md"),Path.of("../docs/IMPLEMENTATION-CHECKLIST.md")).firstOrNull(java.nio.file.Files::isRegularFile),
             galaxy=world?.galaxy,accounts = accountFile?.let { file -> object : org.logh7.ops.AccountAdmin {
                 override fun names() = file.names()

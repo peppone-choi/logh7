@@ -35,7 +35,7 @@ class FileNavigationStore(private val path: Path, worldOwner: Path? = null) : Na
     }
     override fun load(): Map<String, Navigator> {
         if (!Files.exists(path)) return emptyMap()
-        require(Files.size(path) <= 4_000_000) { "Navigation store is too large" }
+        require(Files.size(path) <= MAX_BYTES) { "Navigation store is too large" }
         val lines = Files.readAllLines(path)
         val version = lines.firstOrNull()
         val columns = when (version) { "LOGH7-NAV-1" -> 9; "LOGH7-NAV-2" -> 13; "LOGH7-NAV-3" -> 15; "LOGH7-NAV-4" -> 16; "LOGH7-NAV-5" -> 17; "LOGH7-NAV-6" -> 18; "LOGH7-NAV-7" -> 19; "LOGH7-NAV-8" -> 20; "LOGH7-NAV-9" -> 21; "LOGH7-NAV-10" -> 22; "LOGH7-NAV-11" -> 23; "LOGH7-NAV-12" -> 24; "LOGH7-NAV-13" -> 25; "LOGH7-NAV-14" -> 26
@@ -143,6 +143,7 @@ class FileNavigationStore(private val path: Path, worldOwner: Path? = null) : Na
                 append('\n')
             }
         }.toByteArray(Charsets.UTF_8)
+        require(bytes.size <= MAX_BYTES) { "Navigation store is too large" }
         val temporary = Files.createTempFile(path.toAbsolutePath().parent, ".navigation-", ".tmp")
         try {
             FileChannel.open(temporary, WRITE, TRUNCATE_EXISTING).use {
@@ -159,6 +160,10 @@ class FileNavigationStore(private val path: Path, worldOwner: Path? = null) : Na
         val country=CountryId(value.toInt())
         require(value==country.value.toString()) {"Non-canonical navigation country"}
         return country
+    }
+    internal companion object {
+        /** Read and write limit. */
+        const val MAX_BYTES = 32_000_000
     }
     override fun close() { try { if (lock.isValid) lock.release() } finally { channel.close() } }
 }

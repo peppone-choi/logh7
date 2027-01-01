@@ -346,6 +346,31 @@ class ServerReleaseTest(unittest.TestCase):
         self.tool("rollback", *options)
         self.assertEqual("old", (self.releases / "CURRENT").read_text().strip())
 
+        # Journal segments: every file is checked, and a release without segments is refused even when
+        # the switch stopped before the checkpoint changed its schema.
+        with zipfile.ZipFile(self.build / "lib" / "persistence.jar", "w") as jar:
+            jar.writestr(server_release.SESSION_CODEC, codec_class(4))
+        self.tool("install", str(self.build), "--releases", str(self.releases), "--name", "segmented")
+        segment = beta / f"session.journal.{5:020d}"
+        segment.write_bytes(b"")
+        self.tool("activate", "segmented", *options)
+        with self.assertRaisesRegex(SystemExit, "segments need session schema 4"):
+            self.tool("rollback", *options)
+        checkpoint.write_bytes(frame(4))
+        previous = beta / "session.checkpoint.previous"
+        previous.write_bytes(frame(3))
+        segment.write_bytes(frame(3) * 2)
+        self.tool("activate", "segmented", *options)
+        with self.assertRaisesRegex(SystemExit, "unsupported session schema 4"):
+            self.tool("rollback", *options)
+        segment.write_bytes(frame(3)[:-1])
+        with self.assertRaisesRegex(SystemExit, "invalid session frame checksum"):
+            self.tool("activate", "segmented", *options)
+        segment.write_bytes(frame(3))
+        previous.write_bytes(frame(3) * 2)
+        with self.assertRaisesRegex(SystemExit, "invalid session checkpoint frame count"):
+            self.tool("activate", "segmented", *options)
+
     def test_hashed_accounts_reserved_names_and_shared_fame_are_checked_without_printing_secrets(self):
         def constant(value):
             data = value.encode()

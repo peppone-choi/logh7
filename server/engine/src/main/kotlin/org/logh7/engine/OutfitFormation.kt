@@ -187,7 +187,7 @@ object OutfitFormationPolicy {
         val next=stocks.copy(bases=bases,outfits=stocks.outfits-outfit.id,warehouses=if(private)stocks.warehouses-warehouse.id else stocks.warehouses,
             strategic=stocks.strategic.copy(offices=stocks.strategic.offices.filterNot {OrganizationOffices.of(it.card)?.scope==OfficeScope.OUTFIT && it.seat==outfit.id}),
             tacticalCommands=stocks.tacticalCommands.copy(authority=stocks.tacticalCommands.authority-removed,
-                morale=stocks.tacticalCommands.morale-removed,formations=stocks.tacticalCommands.formations-removed,
+                morale=stocks.tacticalCommands.morale-removed,
                 formationLeaders=stocks.tacticalCommands.formationLeaders.filter {(unit,leader)->unit !in removed && leader !in removed}),
             outfitSequence=ids,deploymentInitialized=true)
         val paid=CpPayment.charge(CpBalance(p.pcp.toLong(),p.mcp.toLong()),160,CpPool.MCP)

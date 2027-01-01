@@ -48,6 +48,8 @@ DEFINITIONS_READER = "org/logh7/persistence/PostgresCountryDefinitions.class"
 # Saved-record formats and the class a release needs to read them (PR #290: character profile v2).
 RECORD_FORMATS = (("character profile v2", "v2:", "org/logh7/gateway/CharacterProfile.class"),)
 SESSION_CODEC = "org/logh7/persistence/SessionCodec.class"
+# First session schema whose checkpoint names a later journal segment as its base.
+SEGMENTED_SESSION_SCHEMA = 4
 ACCOUNT_PASSWORD = "org/logh7/gateway/AccountPassword.class"
 FILE_ACCOUNTS = "org/logh7/gateway/FileAccounts.class"
 ACCOUNT_SANCTIONS = "org/logh7/gateway/AccountSanctions.class"
@@ -217,13 +219,17 @@ def session_problems(classes: dict[str, bytes], sessions: list[Path]) -> list[st
         if not directory.is_dir():
             problems.append(f"session directory not found: {directory}")
             continue
-        checkpoint, journal = directory / "session.checkpoint", directory / "session.journal"
+        checkpoint, previous = directory / "session.checkpoint", directory / "session.checkpoint.previous"
         if not checkpoint.is_file():
             problems.append(f"session checkpoint missing: {directory}")
             continue
-        for path in (checkpoint, journal):
-            if path == journal and not path.exists():
-                continue  # A fresh checkpoint can exist before the journal is created.
+        # A fresh checkpoint can exist before the journal is created. Later segments are named session.journal.<seq>;
+        # a release that knows only the first one would append there and hide the newer records.
+        segments = sorted(directory.glob("session.journal*"))
+        if limit < SEGMENTED_SESSION_SCHEMA and any(path.name != "session.journal" for path in segments):
+            problems.append(f"session journal segments need session schema {SEGMENTED_SESSION_SCHEMA}: {directory}")
+        for path in (checkpoint, *([previous] if previous.exists() else []), *segments):
+            single = path in (checkpoint, previous)
             try:
                 with path.open("rb") as stream:
                     frames = 0
@@ -238,9 +244,9 @@ def session_problems(classes: dict[str, bytes], sessions: list[Path]) -> list[st
                         if not 1 <= schema <= limit:
                             raise ValueError(f"unsupported session schema {schema}")
                         frames += 1
-                        if path == checkpoint and frames > 1:
+                        if single and frames > 1:
                             break
-                    if path == checkpoint and frames != 1:
+                    if single and frames != 1:
                         raise ValueError("invalid session checkpoint frame count")
             except (ValueError, OSError) as error:
                 problems.append(f"{error} in {path}")

@@ -265,6 +265,7 @@ class OutfitFormationTest {
             strategic=first.strategic.copy(offices=first.strategic.offices+OfficeHolding(43,outfit.id,10002)),
             tacticalCommands=TacticalCommandState(morale=mapOf(1 to 50,99 to 75),authority=mapOf(1 to 10001),
                 formations=mapOf(1 to 2),formationLeaders=mapOf(99 to 1)))
+        // Formation rows are keyed by character: character 1 keeps its own when ship 1 is dissolved.
         val p=assertNotNull(formed.player).copy(baseId=1050)
         val q=request(FormationPhase.DELETE,command=26).copy(base=1050,target=outfit.id)
         val result=OutfitFormationPolicy.dissolve(galaxy,q,p,before);assertNull(result.rejection)
@@ -272,7 +273,7 @@ class OutfitFormationTest {
         assertEquals(520,result.player?.mcp);assertEquals(setOf(10001,10002),result.affected)
         assertTrue(next.strategic.offices.none {it.seat==outfit.id});assertEquals(formed.player?.grid,result.player?.grid)
         assertEquals(mapOf(99 to 75),next.tacticalCommands.morale);assertTrue(next.tacticalCommands.authority.isEmpty())
-        assertTrue(next.tacticalCommands.formations.isEmpty());assertTrue(next.tacticalCommands.formationLeaders.isEmpty())
+        assertEquals(mapOf(1 to 2),next.tacticalCommands.formations);assertTrue(next.tacticalCommands.formationLeaders.isEmpty())
         assertEquals(1,next.bases.getValue(1050).units.ships[ship]);assertEquals(137,next.bases.getValue(1050).spareShips.values[ship])
         assertEquals(1,next.bases.getValue(1049).units.ships[ship]);assertEquals(19,next.bases.getValue(1049).spareShips.values[ship])
         assertEquals(2011,next.bases.getValue(1049).supplies);assertEquals(212,next.bases.getValue(1049).food)

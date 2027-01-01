@@ -18,8 +18,14 @@ class SessionCrashTest {
     @Test fun killAfterForceBeforePublishRestartsFromForcedState() = crash(StorePoint.AFTER_FORCE)
     @Test fun killAfterCheckpointForceBeforeRenameReplaysOldCut() = crash(StorePoint.CHECKPOINT_FORCED)
     @Test fun killAfterCheckpointRenameRestartsFromNewCut() = crash(StorePoint.CHECKPOINT_RENAMED)
-    private fun crash(point: StorePoint) {
-        val before = localSessionStore(directory, rules, 7).use { store ->
+    @Test fun killWhilePreviousCheckpointIsPreparedKeepsTheOldSegment() = crash(StorePoint.PREVIOUS_FORCED, switching = true)
+    @Test fun killAfterPreviousCheckpointKeepsTheOldSegment() = crash(StorePoint.PREVIOUS_RENAMED, switching = true)
+    @Test fun killAfterTheNewSegmentAppearsReplaysBothSegments() = crash(StorePoint.SEGMENT_CREATED, switching = true)
+    @Test fun killBeforeTheNewBaseIsNamedReplaysBothSegments() = crash(StorePoint.BASE_FORCED, switching = true)
+    @Test fun killAfterTheNewBaseIsNamedStartsFromIt() = crash(StorePoint.BASE_RENAMED, switching = true)
+    @Test fun killWhileOldSegmentsAreDeletedStartsFromTheNewBase() = crash(StorePoint.SEGMENT_PRUNED, switching = true)
+    private fun crash(point: StorePoint, switching: Boolean = false) {
+        val before = localSessionStore(directory, rules, 7, segmentRecords = if (switching) 3 else FileSessionStore.SEGMENT_RECORDS).use { store ->
             listOf(SessionAction.Join("original", Power.EMPIRE, true, "dead-connection", 7),
                 SessionAction.Join("excluded", Power.ALLIANCE, false, "dead-2", 7),
                 SessionAction.Exclude("excluded"), SessionAction.Advance(101), SessionAction.OpenBattle("z"),
@@ -28,7 +34,7 @@ class SessionCrashTest {
         }
         val action = SessionAction.Advance(1001)
         val committed = if (point == StorePoint.BEFORE_APPEND) before else transitionSession(rules, before, action).state
-        val writer = child("write", point.name)
+        val writer = child("write", point.name, (if (switching) 1 else FileSessionStore.SEGMENT_RECORDS).toString())
         val reader = Executors.newSingleThreadExecutor()
         try {
             val marker = reader.submit<String?> { writer.inputStream.bufferedReader().readLine() }.get(15, TimeUnit.SECONDS)
@@ -67,7 +73,7 @@ object SessionCrashProcess {
         val directory = Path.of(args[0]); val rules = SessionRules.load()
         if (args[1] == "write") {
             val point = StorePoint.valueOf(args[2]); var armed = false
-            localSessionStore(directory, rules, failPoint = {
+            localSessionStore(directory, rules, segmentRecords = args[3].toLong(), failPoint = {
                 if (armed && it == point) {
                     println("READY:${point.name}"); System.out.flush()
                     check(System.`in`.read() == -1) { "Unexpected fixture input" }
