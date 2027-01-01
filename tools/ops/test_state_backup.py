@@ -179,7 +179,10 @@ class StateBackupTest(unittest.TestCase):
             self.run_tool("restore", str(self.archive), "--force")
         self.assertEqual("stocks\n", (self.world / "slot-1" / "stocks.tsv").read_text())
         self.assertIn("restored 5 files", out.getvalue())
-        self.assertIn("\n".join(state_backup.definitions_lines(script)), out.getvalue())
+        self.assertIn(str(script.resolve()), out.getvalue())
+        self.assertRegex(out.getvalue(), r"pg_dump -Fd -f .*backup\.database-before-restore-\d{8}-\d{6}")
+        self.assertIn("run only the third again", out.getvalue())
+        self.assertIn("-c search_path=NAME", out.getvalue())
         clean = self.archive.parent / "clean-definitions"
         out = io.StringIO()
         with redirect_stdout(out):
@@ -235,8 +238,13 @@ class StateBackupTest(unittest.TestCase):
         # Several sessions: the markers in a session folder have no prefix.
         self.owner = self.owner.rename(self.state / "navigation.world-owner")
         self.characters = real.with_name("charcters.properties")
-        with self.assertRaisesRegex(SystemExit, "belongs to this world. Files there: characters.properties.*--no-characters"):
+        for options in ((), ("--no-characters",)):
+            with self.assertRaisesRegex(SystemExit, "this world's folder has .*characters.properties"):
+                self.take(*options)
+        hidden = real.rename(self.state / "pilots.txt")
+        with self.assertRaisesRegex(SystemExit, "belongs to this world. Files there: pilots.txt.*--no-characters"):
             self.take()
+        hidden.rename(real)
         self.owner.write_text("LOGH7-WORLD-OWNER-1\t" + str(self.state.parent / "beta" / "world") + "\n")
         with self.assertRaisesRegex(SystemExit, "belongs to another world"):
             self.take("--no-characters")
@@ -278,6 +286,32 @@ class StateBackupTest(unittest.TestCase):
         self.assertEqual((int(time.mktime((2026, 11, 3, 1, 2, 3, 0, 0, -1))), 4), at("2026-11-03T01:02:03.000000004"))
         with self.assertRaisesRegex(SystemExit, "unreadable backup time"):
             at("yesterday")
+
+    def test_prune_removes_only_what_is_surely_older_when_time_zones_are_missing(self):
+        import io
+        import json
+        from contextlib import redirect_stdout
+
+        def prune(keep, **times):
+            with tempfile.TemporaryDirectory() as folder:
+                for name, created in times.items():
+                    (Path(folder) / name).mkdir()
+                    (Path(folder) / name / "manifest.json").write_text(json.dumps({"format": state_backup.FORMAT, "created": created}))
+                out = io.StringIO()
+                with redirect_stdout(out):
+                    self.run_tool("prune", folder, "--keep", str(keep))
+                return sorted(path.name for path in Path(folder).iterdir()), out.getvalue()
+        zoned = "2027-01-10T12:00:00+00:00"
+        left, out = prune(1, zoned=zoned, near="2027-01-10T02:00:00", far="2027-01-07T00:00:00")
+        self.assertEqual(["near", "zoned"], left)
+        self.assertIn("WARNING: some backups have no time zone", out)
+        self.assertIn("not sure which backup is newer", out)
+        self.assertIn("kept 2 of 3", out)
+        # Whichever of the two sorts first, neither is removed.
+        self.assertEqual(["near", "zoned"], prune(1, zoned=zoned, near="2027-01-11T06:00:00")[0])
+        # Two surely newer ones settle it, and backups of one kind need no warning.
+        self.assertEqual(["b", "c"], prune(2, a="2027-01-10T01:00:00", b="2027-01-10T02:00:00", c="2027-01-10T03:00:00")[0])
+        self.assertNotIn("WARNING", prune(1, a=zoned, b="2027-01-10T12:00:00+09:00")[1])
 
     def test_running_server_is_refused(self):
         original = state_backup.server_running

@@ -3,6 +3,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import struct
 import subprocess
 import sys
@@ -643,12 +644,14 @@ class BackupBeforeActivationTest(unittest.TestCase):
             self.save(4)
             with self.assertRaises(SystemExit) as refused:
                 self.release("rollback")
-            self.assertEqual(out[out.index("to go back"):].strip(), str(refused.exception).split("\n", 1)[1].strip())
-            expected = [line.strip() for line in state_backup.definitions_lines(live / "definitions" / "definitions.sql")
+            def timeless(text):  # the folder name for the present database holds the time of printing
+                return re.sub(r"before-restore-\d{8}-\d{6}", "before-restore", text).strip()
+            self.assertEqual(timeless(out[out.index("to go back"):]), timeless(str(refused.exception).split("\n", 1)[1]))
+            expected = [timeless(line) for line in state_backup.definitions_lines(live / "definitions" / "definitions.sql")
                         if line.startswith("  ")]
             self.assertEqual(3, len(expected))  # look at the target, keep it, replace it
-            self.assertIn(".database-before-restore", expected[1])
-            self.assertEqual(expected, self.run_printed(out))
+            self.assertIn("live.database-before-restore", expected[1])
+            self.assertEqual(expected, [timeless(line) for line in self.run_printed(out)])
             self.assertIn("Never write the password in a command", out)
             self.assertEqual("pilot=played-on\n", self.characters.read_text())
             self.assertEqual("old-db", self.active())

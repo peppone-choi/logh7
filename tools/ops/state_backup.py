@@ -78,10 +78,14 @@ RUN_LINES = "run these lines one by one" + (" in PowerShell" if os.name == "nt" 
 def definitions_lines(script: Path) -> list[str]:
     """How to put back only the definitions database: look at the target, keep what it holds now, then replace it."""
     script = script.resolve()
-    kept = script.parent.parent.with_name(script.parent.parent.name + ".database-before-restore")
+    archive = script.parent.parent
+    kept = archive.with_name(f"{archive.name}.database-before-restore-{time.strftime('%Y%m%d-%H%M%S')}")
     return ["definitions database: first set PGHOST, PGPORT, PGDATABASE and PGUSER to the database of "
             "LOGH7_DEFINITIONS_JDBC_URL. Never write the password in a command; type it when asked or use the pgpass file.",
-            "check that the first line shows that database; the second keeps its present content (an existing folder is refused):",
+            "when that address has currentSchema=NAME, also set PGOPTIONS to: -c search_path=NAME",
+            "check that the first line shows that database; the second keeps its present content (an existing folder is refused).",
+            "when the third fails the database is unchanged: fix the cause and run only the third again. To go back another "
+            "time, give the second a new folder name and leave the earlier folder alone:",
             "  " + shell_line("psql", "-c", "\\conninfo"),
             "  " + shell_line("pg_dump", "-Fd", "-f", kept),
             "  " + shell_line("psql", "-v", "ON_ERROR_STOP=1", "-1", "-f", script)]
@@ -185,8 +189,11 @@ def check_no_characters(characters: Path, world: Path, groups: dict[str, list[tu
             used = folder / name.removesuffix(suffix)
             if name.endswith(suffix) and used != characters and used.is_file():
                 raise SystemExit(f"characters file not found: {characters}; this world uses {used}")
-    # Several sessions: each session folder has these names without a prefix (SessionRuntimeConfiguration).
-    if not ours and {"navigation.world-owner", "planet-stocks.world-owner"} & set(foreign):
+    # Several sessions: each session folder has these fixed names without a prefix (SessionRuntimeConfiguration).
+    bare, standard = {"navigation.world-owner", "planet-stocks.world-owner"}, folder / "characters.properties"
+    if bare & set(ours) and standard.is_file():
+        raise SystemExit(f"characters file not found: {characters}; this world's folder has {standard}")
+    if not ours and bare & set(foreign):
         raise SystemExit(f"characters file not found: {characters}; {folder} belongs to another world than {world}; {known}")
     if not groups["world"] and not groups["session"]:
         raise SystemExit(f"nothing is saved at these paths (characters {characters}, world {world}); check the paths")
@@ -280,22 +287,39 @@ def export(args: argparse.Namespace) -> None:
     print(f"exported {source} -> {target}")
 
 
+# Clocks around the world differ by at most this much (UTC-12 to UTC+14).
+ZONE_SPREAD_SECONDS = 26 * 3600
+
+
 def prune(args: argparse.Namespace) -> None:
-    """Keep the newest ``--keep`` verified backups directly under ROOT (by manifest time); remove older ones."""
+    """Keep the newest ``--keep`` verified backups directly under ROOT (by manifest time); remove older ones.
+
+    A backup without a time zone may have been made in another zone than this computer's. Next to one with a zone its
+    place is only sure when they are further apart than clocks can differ, and only a surely older backup is removed."""
     root = Path(args.root)
     backups = []
     for child in root.iterdir() if root.is_dir() else []:
         if (child / MANIFEST).is_file():
             manifest = json.loads((child / MANIFEST).read_text(encoding="utf-8"))
             if manifest.get("format") == FORMAT:
-                backups.append((created_at(manifest), child.name, child))
+                zoned = re.search(r"(Z|[+-]\d\d:\d\d)$", manifest["created"]) is not None
+                backups.append((created_at(manifest), child.name, child, zoned))
     backups.sort(reverse=True)
     if args.keep < 1:
         raise SystemExit("--keep must be at least 1")
-    for _, _, old in backups[args.keep:]:
-        shutil.rmtree(old)
-        print(f"removed {old}")
-    print(f"kept {min(len(backups), args.keep)} of {len(backups)} backups")
+    if len({zoned for *_, zoned in backups}) > 1:
+        print("WARNING: some backups have no time zone; this computer's zone is assumed for them")
+    removed = 0
+    for place, ((seconds, _), _, old, zoned) in enumerate(backups):
+        newer = sum(other_zoned == zoned or other[0] - seconds > ZONE_SPREAD_SECONDS
+                    for other, _, _, other_zoned in backups[:place])
+        if newer >= args.keep:
+            shutil.rmtree(old)
+            print(f"removed {old}")
+            removed += 1
+        elif place >= args.keep:
+            print(f"WARNING: kept {old} too; without time zones it is not sure which backup is newer")
+    print(f"kept {len(backups) - removed} of {len(backups)} backups")
 
 
 def verify(args: argparse.Namespace) -> None:
