@@ -28,6 +28,12 @@ class ChatMessagesTest {
         for (text in listOf("A\u0000", "A\nB", "가".repeat(66), "\ud800"))
             assertFailsWith<IllegalArgumentException> { ChatMessages.grid(message.copy(text = text), 0) }
     }
+    @Test fun onlyAWellFormedPacketWithUnsupportedCharactersIsReportedAsText() {
+        val packet=ChatMessages.grid(ChatMessages.Grid(10000,0,"가나"),0).let {it.copyOfRange(4,it.size)}
+        val bad=packet.copyOf().also {it[it.size-2]=0xdc.toByte()}
+        assertFailsWith<ChatMessages.UnsupportedText> {ChatMessages.grid(bad)}
+        assertFalse(assertFailsWith<IllegalArgumentException> {ChatMessages.grid(bad.copyOf(bad.size-1))} is ChatMessages.UnsupportedText)
+    }
     @Test fun spotUsesPackedBigEndianFieldsAndAnUnterminatedUtf16Count() {
         val message = ChatMessages.Spot(10000, "안녕 A")
         val packet = ChatMessages.spot(message, 0x12345678)

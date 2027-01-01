@@ -7,8 +7,11 @@ object ChatMessages {
     data class Spot(val characterId: Int, val text: String)
     /** CD cast_type: 0=all, 1=same faction, 2=same fleet, within the current grid. */
     data class Grid(val characterId: Int, val cast: Int, val text: String)
+    /** A well-formed packet whose text holds characters the game cannot show; the sender only needs a notice. */
+    class UnsupportedText : IllegalArgumentException("Unsupported chat text")
     private fun validate(text: String) {
-        require(text.length <= 65 && text.none { it.isSurrogate() || it.isISOControl() })
+        require(text.length <= 65)
+        if (text.any { it.isSurrogate() || it.isISOControl() }) throw UnsupportedText()
     }
     fun spot(message: ByteArray): Spot {
         require(message.size in 11..141)

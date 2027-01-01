@@ -2198,7 +2198,8 @@ class GameExchange(
                     }
                     0x0f1c -> {
                         check(gameStarted && worldInitialized && presence != null)
-                        val message = org.logh7.protocol.ChatMessages.grid(body)
+                        val message = try { ChatMessages.grid(body) } catch (_: ChatMessages.UnsupportedText) { null }
+                            ?: return handshake.stageAll(listOf(unsupportedChat(opcode)),clearHeader=0)
                         val character=checkNotNull(currentCharacter(identity.account))
                         require(message.characterId.toLong() == character.id)
                         if (message.text.isBlank()) return null
@@ -2209,7 +2210,8 @@ class GameExchange(
                     }
                     0x0f1d -> {
                         check(gameStarted && worldInitialized && presence != null)
-                        val message = org.logh7.protocol.ChatMessages.spot(body)
+                        val message = try { ChatMessages.spot(body) } catch (_: ChatMessages.UnsupportedText) { null }
+                            ?: return handshake.stageAll(listOf(unsupportedChat(opcode)),clearHeader=0)
                         val character=checkNotNull(currentCharacter(identity.account))
                         require(message.characterId.toLong() == character.id)
                         if (message.text.isBlank()) return null
@@ -2281,7 +2283,9 @@ class GameExchange(
                         if(countrySelection!=null)countrySelectionMode=org.logh7.protocol.CountrySelectionMessages.LOTTERY
                         LobbyMessages.gameLoginOk() }
                     0x1008 -> { check(gameLoggedIn && !gameStarted && countrySelectionMode!=org.logh7.protocol.CountrySelectionMessages.LOTTERY)
-                        characters.accept(identity.account, CharacterMessages.generate(body),selectedCountry(),connection) }
+                        // 004bc72a hands 0500 to the creation window: it shows the text and reopens the same input step.
+                        try { characters.accept(identity.account, CharacterMessages.generate(body),selectedCountry(),connection) }
+                        catch (refused: CharacterCreation.Refused) { ChatMessages.invalidCommand(opcode, refused.notice) } }
                     0x1000 -> { check(gameLoggedIn && !gameStarted && body.size == 2); OriginalCharacterMessages.account(characters.fame(identity.account), characters.entries(identity.account)) }
                     0x1200 -> {
                         if(gameStarted) {
@@ -3445,14 +3449,16 @@ class GameExchange(
             }
         }
     }
+    private fun unsupportedChat(opcode: Int) =
+        ChatMessages.invalidCommand(opcode, "지원하지 않는 문자가 있어 보내지 않았습니다. 문자를 확인해 주세요.")
     fun close() {
         if (state == State.CLOSED) return
         if(ticket?.purpose==SessionTickets.Purpose.GAME)characters.cancelCreation(checkNotNull(ticket).account,connection)
         countrySelection=null;countrySelectionMode=0
         handshake.close(); state = State.CLOSED
-        presence?.remove(connection)
-        communication?.disconnected(connection)
-        if (joinRequested) admission?.disconnect(checkNotNull(ticket).account, connection)
+        // Whatever the other services do, the account must become free to join again.
+        try { presence?.remove(connection);communication?.disconnected(connection) }
+        finally { if (joinRequested) admission?.disconnect(checkNotNull(ticket).account, connection) }
     }
 }
 

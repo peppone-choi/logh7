@@ -704,6 +704,7 @@ static void install() {
     if (!installProposalApproval()) { status = -3; return; }
     if (!installProposalDetailCaption()) { status = -3; return; }
     if (!installProposalReplyRows()) { status = -3; return; }
+    if (!installProposalReadMarks()) { status = -3; return; }
     if (!installProposalBody()) { status = -3; return; }
     if (!installSuggestVariant()) { status = -3; return; }
     if (!installReplyVariant()) { status = -3; return; }

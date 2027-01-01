@@ -11,14 +11,14 @@ internal class GameMessenger(private val presence:GamePresence,private val gener
     private val model=Messenger(generation,currentGeneration)
     private val leases=linkedMapOf<String,Messenger.Endpoint>()
     private val statuses=mutableMapOf<Int,Int>()
-    private fun endpoint(member:GamePresence.Member)=Messenger.Endpoint(
-        checkNotNull(identity(generation,member.character.id.toInt())).account,
-        member.character.id.toInt(),member.connection)
-    private fun peer(endpoint:Messenger.Endpoint):MailMessages.Peer {
-        val p=checkNotNull(identity(generation,endpoint.character))
-        check(p.account==endpoint.account)
-        return p.communicationPeer()
+    /** The last card shown for each leased connection: a character can be removed from the world while it is still connected. */
+    private val cards=mutableMapOf<Messenger.Endpoint,MailMessages.Peer>()
+    private fun endpoint(member:GamePresence.Member):Messenger.Endpoint? {
+        val person=identity(generation,member.character.id.toInt()) ?: return null
+        return Messenger.Endpoint(person.account,person.character,member.connection).also {cards[it]=person.communicationPeer()}
     }
+    private fun peer(endpoint:Messenger.Endpoint)=
+        identity(generation,endpoint.character)?.takeIf {it.account==endpoint.account}?.communicationPeer() ?: cards.getValue(endpoint)
     private fun directory(owner:Messenger.Endpoint):ByteArray {
         // Keep callers and the current peer visible before filling the CD's slots.
         val important=model.callerList(owner)+listOfNotNull(model.partner(owner))
@@ -50,15 +50,24 @@ internal class GameMessenger(private val presence:GamePresence,private val gener
         }
         packets.forEach { (owner,rows)->send(owner,rows) }
     }
+    private fun release(old:Messenger.Endpoint) {
+        leases.remove(old.connection)
+        // A late close of a replaced connection must not switch off the new connection's messenger.
+        if(model.current(old))statuses.remove(old.character)
+        publish(model.offline(old));cards.remove(old)
+    }
     private fun synchronize() {
-        val live=presence.communicationMembers(generation).map(::endpoint).associateBy {it.connection}
-        for(old in leases.values.toList())if(live[old.connection]!=old) {
-            leases.remove(old.connection);statuses.remove(old.character);publish(model.offline(old))
-        }
+        val live=presence.communicationMembers(generation).mapNotNull(::endpoint).associateBy {it.connection}
+        for(old in leases.values.toList())if(live[old.connection]!=old)release(old)
         for(next in live.values)if(leases[next.connection]!=next) {
             publish(model.online(next));leases[next.connection]=next
+            statuses.remove(next.character) // A newly opened client starts with its messenger off.
         }
     }
+    private fun broadcastDirectory(first:Messenger.Endpoint?=null,packet:ByteArray?=null)=
+        leases.values.filter(model::current).forEach {
+            send(it,if(packet!=null && it==first)listOf(packet,directory(it)) else listOf(directory(it)))
+        }
     fun handle(connection:String,body:ByteArray):List<ByteArray> {
         synchronize()
         val owner=checkNotNull(leases[connection])
@@ -77,7 +86,7 @@ internal class GameMessenger(private val presence:GamePresence,private val gener
                     model.callerList(owner).forEach {publish(model.dismiss(owner,it.character))}
                 }
                 val packet=Wire.status(command.copy(peer=peer(owner)))
-                leases.values.forEach {send(it,if(it==owner)listOf(packet,directory(it)) else listOf(directory(it)))}
+                broadcastDirectory(owner,packet)
                 return emptyList()
             }
             0x0f0e->{
@@ -126,8 +135,7 @@ internal class GameMessenger(private val presence:GamePresence,private val gener
         }
     }
     fun disconnected(connection:String) {
-        val owner=leases.remove(connection) ?: return
-        statuses.remove(owner.character);publish(model.offline(owner))
-        leases.values.forEach {send(it,listOf(directory(it)))}
+        release(leases[connection] ?: return)
+        broadcastDirectory()
     }
 }

@@ -381,6 +381,11 @@ class CharacterCreation(private val file: Path? = null, private val clock: Clock
             Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
         } finally { Files.deleteIfExists(temporary) }
     }
+    /** An ordinary refusal of typed data. [notice] is shown by the client, which then returns to the same input step. */
+    class Refused(message: String, val notice: String) : IllegalArgumentException(message)
+    private fun acceptable(condition: Boolean, notice: String, message: () -> String) {
+        if (!condition) throw Refused(message(), notice)
+    }
     @Synchronized fun accept(account: String, message: CharacterMessages.Generate, selection: CountrySelection? = null,
         owner: String? = null): ByteArray {
         resolveLottery()
@@ -392,7 +397,7 @@ class CharacterCreation(private val file: Path? = null, private val clock: Clock
         // The client's power byte must be the selected country's display code; never substituted with 2/3.
         require(selection == null || message.power == selection.creationPower) { "Power differs from the selected creation preset" }
         require(message.origin in if (message.power == 2) setOf(0, 1, 2, 4) else setOf(3, 4))
-        require(message.surname.isNotBlank() && message.givenName.isNotBlank())
+        acceptable(message.surname.isNotBlank() && message.givenName.isNotBlank(), "성과 이름을 모두 입력해 주세요.") { "Blank name" }
         require(message.category in 0..4)
         val storedMessage = if (selection == null) message else message.copy(power = selection.nativePower)
         if (message.category == 4 && registered[account]?.let { it.character == storedMessage &&
@@ -404,10 +409,11 @@ class CharacterCreation(private val file: Path? = null, private val clock: Clock
         if (previous != null) require(bindings[account] == Binding(selection, owner)) { "Creation country or connection changed" }
         val response = if (message.category == 0) {
             val requested=normalized(message.surname)
-            require(originals.none { normalized(it.character.surname) == requested ||
+            val taken = "이미 사용 중인 성입니다. 다른 성을 입력해 주세요."
+            acceptable(originals.none { normalized(it.character.surname) == requested ||
                 normalized(KoreanDisplayNames.original(it.character).surname) == requested } &&
-                publishedOriginals.current().values.none {normalized(it.profile.surname)==requested}) { "Surname already reserved" }
-            require((pending + registered.mapValues {it.value.character}).none { (owner, data) -> owner != account && normalized(data.surname) == normalized(message.surname) }) { "Surname already reserved" }
+                publishedOriginals.current().values.none {normalized(it.profile.surname)==requested}, taken) { "Surname already reserved" }
+            acceptable((pending + registered.mapValues {it.value.character}).none { (owner, data) -> owner != account && normalized(data.surname) == normalized(message.surname) }, taken) { "Surname already reserved" }
             check(pending.size < 4096 || previous != null)
             val id = previous?.id ?: run {
                 nextId = maxOf(nextId, worldGeneratedIdFloor())
@@ -439,8 +445,10 @@ class CharacterCreation(private val file: Path? = null, private val clock: Clock
                     previous.copy(category = 2, abilities = message.abilities.toList(), bonus = message.bonus)
                 }
                 3 -> {
-                    require(previous.category == 2 && message.shipName.isNotBlank())
-                    require((pending + registered.mapValues {it.value.character}).none { (owner, data) -> owner != account && data.shipName.isNotEmpty() && normalized(data.shipName) == normalized(message.shipName) }) { "Flagship name already reserved" }
+                    require(previous.category == 2)
+                    acceptable(message.shipName.isNotBlank(), "기함 이름을 입력해 주세요.") { "Blank flagship name" }
+                    acceptable((pending + registered.mapValues {it.value.character}).none { (owner, data) -> owner != account && data.shipName.isNotEmpty() && normalized(data.shipName) == normalized(message.shipName) },
+                        "이미 사용 중인 기함 이름입니다. 다른 이름을 입력해 주세요.") { "Flagship name already reserved" }
                     previous.copy(category = 3, shipName = message.shipName)
                 }
                 4 -> {

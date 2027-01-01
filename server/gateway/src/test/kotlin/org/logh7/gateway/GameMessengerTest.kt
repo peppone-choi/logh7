@@ -116,6 +116,89 @@ class GameMessengerTest {
             assertEquals(4,Wire.link(body(f.received.getValue(a.character).last())).phase)
         }
     }
+    /** What each client believes from the packets it received: its partner, the person it is calling and its callers. */
+    private class View {
+        var partner:Int?=null;val calling=mutableSetOf<Int>();val callers=mutableSetOf<Int>()
+        fun read(self:Int,packets:List<ByteArray>) {
+            for(packet in packets)if(java.nio.ByteBuffer.wrap(packet).getShort(4).toInt() and 65535==0x0f0e) {
+                val link=Wire.link(packet.copyOfRange(4,packet.size))
+                val other=if(link.first.id==self)link.second.id else link.first.id
+                if(link.close) {if(partner==other)partner=null;calling.remove(other);callers.remove(other)}
+                else if(link.phase==2)(if(link.first.id==self)calling else callers).add(other)
+                else {assertNull(partner,"$self is told of a second partner while still linked");partner=other;calling.remove(other);callers.remove(other)}
+            }
+        }
+    }
+    @Test fun everyOrderOfCallsAnswersCancelsAndReconnectsLeavesEachClientWithAtMostOneMutualPartner() {
+        val random=java.util.Random(20261101)
+        val people=(0..4).map {MailIdentity("user$it",10000+it,CountryId(2+it%2),"통신 $it")}
+        repeat(40) {round->
+            val f=Fixture();val lines=people.associateWith {it.account}.toMutableMap();var serial=0
+            people.forEach {f.add(it)}
+            f.service().use {service->
+                fun send(p:MailIdentity,packet:ByteArray)=service.handle(lines.getValue(p),p,7,body(packet),0)
+                people.forEach {send(it,Wire.status(Wire.Status(peer(it),0)))}
+                val views=people.associate {it.character to View()};f.clear()
+                fun settle() {
+                    for((id,packets) in f.received.toMap())views.getValue(id).read(id,packets)
+                    f.clear()
+                    for(p in people)views.getValue(p.character).partner?.let {assertEquals(p.character,views.getValue(it).partner,"round $round")}
+                }
+                repeat(60) {
+                    val p=people[random.nextInt(5)];val q=(people-p)[random.nextInt(4)]
+                    when(random.nextInt(8)) {
+                        0,1,2->send(p,Wire.link(Wire.Link(false,peer(p),peer(q),1,0)))
+                        3,4->send(p,Wire.link(Wire.Link(false,peer(q),peer(p),3,1)))
+                        5->send(p,Wire.link(Wire.Link(false,peer(q),peer(p),3,2)))
+                        6->send(p,Wire.link(Wire.Link(true,peer(p),peer(q),0,0)))
+                        else->{
+                            val old=lines.getValue(p);f.presence.remove(old);service.disconnected(old);views.getValue(p.character).apply {
+                                partner=null;calling.clear();callers.clear()}
+                            f.received.remove(p.character)
+                            lines[p]="${p.account}-${++serial}";f.add(p,lines.getValue(p))
+                            send(p,Wire.status(Wire.Status(peer(p),0)))
+                        }
+                    }
+                    settle()
+                }
+                // Nobody is stuck: everyone can hang up and then complete a fresh call.
+                for(p in people)for(q in people-p)send(p,Wire.link(Wire.Link(true,peer(p),peer(q),0,0)))
+                settle()
+                views.values.forEach {assertNull(it.partner);assertTrue(it.calling.isEmpty() && it.callers.isEmpty())}
+                send(people[0],Wire.link(Wire.Link(false,peer(people[0]),peer(people[1]),1,0)))
+                send(people[1],Wire.link(Wire.Link(false,peer(people[0]),peer(people[1]),3,1)));settle()
+                assertEquals(people[1].character,views.getValue(people[0].character).partner)
+            }
+        }
+    }
+    @Test fun aRemovedCharacterNeitherStopsOtherPeoplesMessengerNorItsOwnDisconnect() {
+        val f=Fixture();listOf(a,b,c).forEach {f.add(it)}
+        f.service().use {service->
+            enable(service,a,b,c);call(service,a,b);accept(service,a,b);f.clear()
+            f.people.remove(b.character) // Deleted in the world; its connection is still open.
+            call(service,a,c)
+            assertEquals(listOf(b.character),f.received.getValue(a.character).map {Wire.link(body(it))}.filter {it.close}.map {
+                if(it.first.id==a.character)it.second.id else it.first.id})
+            accept(service,a,c)
+            assertEquals(4,Wire.link(body(f.received.getValue(c.character).last())).phase)
+            f.presence.remove(b.account);service.disconnected(b.account)
+            service.handle(a.account,a,7,body(Wire.text(Wire.Text(0,peer(a),"계속 통화"))),0)
+            assertEquals("계속 통화",Wire.text(body(f.received.getValue(c.character).last())).text)
+        }
+    }
+    @Test fun aLateCloseOfTheReplacedConnectionKeepsTheNewOneReachable() {
+        val f=Fixture();f.add(a);f.add(b)
+        f.service().use {service->
+            enable(service,a,b)
+            f.add(b,"b-new")
+            service.handle("b-new",b,7,body(Wire.status(Wire.Status(peer(b),0))),0)
+            f.presence.remove(b.account);service.disconnected(b.account)
+            f.clear();call(service,a,b)
+            assertEquals(2,Wire.link(body(f.received.getValue(b.character).last())).phase,"still switched on and callable")
+            service.handle("b-new",b,7,body(Wire.link(Wire.Link(false,peer(a),peer(b),3,1))),0)
+            assertEquals(4,Wire.link(body(f.received.getValue(a.character).last())).phase)
+        }
+    }
     @Test fun nativeZeroPeerStatusUsesAuthenticatedOwnerAndDoesNotAckOthers() {
         val f=Fixture();f.add(a);f.add(b);f.clear()
         f.service().use {service->

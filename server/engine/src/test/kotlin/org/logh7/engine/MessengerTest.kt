@@ -115,6 +115,34 @@ class MessengerTest {
             assertNull(m.partner(loser));assertTrue(m.callerList(b).isEmpty())
         } finally {pool.shutdownNow()}
     }
+    @Test fun manyPeopleActingAtOnceNeverShareAPartnerOrLeaveACallBehind() {
+        val people=(1..6).map {Messenger.Endpoint("user$it",it,"line$it")}
+        repeat(20) {round->
+            val m=Messenger(7);people.forEach {m.online(it)}
+            val start=java.util.concurrent.CountDownLatch(1);val pool=java.util.concurrent.Executors.newFixedThreadPool(people.size)
+            try {
+                val tasks=people.map {self->pool.submit {
+                    val random=java.util.Random(round*100L+self.character);start.await()
+                    repeat(200) {
+                        val other=(random.nextInt(5)+self.character)%6+1
+                        // An answer to a call that has just been withdrawn is refused; nothing else may fail.
+                        when(random.nextInt(5)) {
+                            0,1->m.call(self,other)
+                            2->m.callerList(self).firstOrNull()?.let {caller->
+                                try {m.accept(self,caller.character)} catch(_:IllegalArgumentException) {}}
+                            3->m.dismiss(self,other)
+                            else->m.disconnect(self)
+                        }
+                    }
+                }}
+                start.countDown();tasks.forEach {it.get(60,java.util.concurrent.TimeUnit.SECONDS)}
+            } finally {pool.shutdownNow()}
+            for(p in people)m.partner(p)?.let {assertEquals(p,m.partner(it))}
+            people.forEach {m.disconnect(it)}
+            for(p in people) {assertNull(m.partner(p));assertTrue(m.callerList(p).isEmpty())}
+            m.call(people[0],2);m.accept(people[1],1);assertEquals(people[1],m.partner(people[0]))
+        }
+    }
     @Test fun newServerHasNoRestoredOnlineLeaseOrPrivateConversation() {
         val old=service();old.call(a,2);old.accept(b,1);old.send(a,"보관하지 않는 대화")
         val next=Messenger(7);next.online(a);next.online(b)

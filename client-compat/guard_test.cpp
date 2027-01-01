@@ -31,6 +31,7 @@
 #include "mail_peer_text.h"
 #include "return_base_data.h"
 #include "mail_delivery.h"
+#include "messenger_draft.h"
 #include "legacy_korean_glyph.h"
 #include "namecard_text.h"
 #include "messenger_text.h"
@@ -412,6 +413,52 @@ static bool mailDeliveryTest() {
     delivery.reset();
     return !delivery.pending && !delivery.context && delivery.title.empty() &&
         !delivery.begin(&editor,&session,10000,10001,0xffffffff,7,L"",L"");
+}
+/** An office recipient is every current holder: one press, one mail each, and the draft closes only if all were stored. */
+static bool mailRecipientsTest() {
+    logh::MailDelivery delivery;int editor=0,session=0,other=0;
+    const std::wstring title=L"직무 연락",body=L"본문";
+    if(delivery.follow(&editor,&session,1,2,title,body) || !delivery.begin(&editor,&session,1,2,0x80000001,11,title,body))return false;
+    if(!delivery.follow(&editor,&session,1,3,title,body) || !delivery.follow(&editor,&session,1,3,title,body) ||
+        !delivery.follow(&editor,&session,1,2,title,body) || !delivery.follow(&editor,&session,1,4,title,body) ||
+        delivery.following.size()!=2)return false; // each person once
+    if(delivery.follow(&other,&session,1,5,title,body) || delivery.follow(&editor,&session,1,5,title,L"다른 글") ||
+        delivery.follow(&editor,&session,1,0,title,body))return false;
+    delivery.collecting=false; // the press is over
+    if(delivery.follow(&editor,&session,1,5,title,body) || delivery.next(0x80000002,12))return false; // unanswered
+    delivery.rejected(&session,0x0f10);
+    if(!delivery.next(0x80000002,12) || delivery.recipient!=3 || delivery.response || !delivery.pending || delivery.title!=title)return false;
+    delivery.accepted(&session,1,2,11); // a late answer of the first mail is not the second's
+    if(delivery.response)return false;
+    delivery.accepted(&session,1,3,12);
+    if(!delivery.next(0x80000003,13) || delivery.recipient!=4)return false;
+    delivery.accepted(&session,1,4,13);
+    if(delivery.next(0x80000004,14) || delivery.stored())return false; // one refusal keeps the draft
+    delivery.reset();
+    if(!delivery.begin(&editor,&session,1,2,0x80000005,15,title,body) || !delivery.follow(&editor,&session,1,3,title,body))return false;
+    delivery.accepted(&session,1,2,15);
+    if(!delivery.next(0x80000006,16))return false;
+    delivery.accepted(&session,1,3,16);
+    return !delivery.next(0x80000007,17) && delivery.stored();
+}
+static bool messengerDraftTest() {
+    logh::MessengerDraft draft;int editor=0,session=0,other=0;std::wstring line=L"그대로";
+    if(draft.rejected(&session,0x0f0f,line))return false;
+    draft.sent(&editor,&session,L"거절된 한글 한 줄");
+    if(draft.rejected(&session,0x0f10,line) || draft.rejected(&other,0x0f0f,line) || line!=L"그대로")return false;
+    return draft.rejected(&session,0x0f0f,line) && line==L"거절된 한글 한 줄" &&
+        !draft.rejected(&session,0x0f0f,line) && line==L"거절된 한글 한 줄";
+}
+/** The CD editor inserts a composed syllable whole or not at all, so at the limit the text still ends on a full syllable. */
+static bool koreanInputLimitTest() {
+    std::string bytes;
+    for(int i=0;i<127;++i)bytes+="\xb0\xa1";
+    std::wstring text;
+    if(!logh::mailInputText(bytes.c_str(),logh::mailTitleUnits,text,949) || text.size()!=127 || text.back()!=L'가')return false;
+    std::wstring kept=text;
+    // One more syllable is refused, a half syllable too; neither replaces or shortens the previous text.
+    return !logh::mailInputText((bytes+"\xb0\xa1").c_str(),logh::mailTitleUnits,text,949) &&
+        !logh::mailInputText(bytes.substr(0,bytes.size()-1).c_str(),logh::mailTitleUnits,text,949) && text==kept;
 }
 static bool proposalApprovalTest() {
     unsigned char record[36];memset(record,0xcc,sizeof(record));
@@ -1817,7 +1864,7 @@ static int runGuard(int argc, wchar_t** argv) {
     if(!environmentShaderTest())return 96;
     if(!fortressMenuAuthorityTest())return 97;
     if(!commanderMenuTest())return 196;
-    if (!mailTextTest() || !mailDeliveryTest() || !mailRefreshTest() || !proposalApprovalTest() || !proposalDetailCaptionTest()) return 252;
+    if (!mailTextTest() || !mailDeliveryTest() || !mailRecipientsTest() || !messengerDraftTest() || !koreanInputLimitTest() || !mailRefreshTest() || !proposalApprovalTest() || !proposalDetailCaptionTest()) return 252;
     if (!assignmentMailTest()) return 197;
     if (!legacyKoreanGlyphTest()) return 253;
     if (!nameCardDisplayTest()) return 254;
