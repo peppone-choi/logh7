@@ -2,6 +2,7 @@
 // Author: Peppone Choi.
 #pragma once
 #include "korean_catalog_data.h"
+#include <windows.h>
 #include <atomic>
 #include <cstring>
 #include <mutex>
@@ -135,10 +136,16 @@ inline void restoreKoreanGlyphs(std::wstring& text) {
     if (!text.empty()) restoreKoreanGlyphs(&text[0]);
 }
 // The catalogue's own form: ASCII stays, glyph n becomes CP932 EUDC (lead 0xf0+n/188, trail 0x40.., 0x7f skipped),
-// which the CD decodes to U+E000+n and restoreKoreanGlyphs turns back into Hangul. False when a glyph has no slot.
+// which the CD decodes to U+E000+n and restoreKoreanGlyphs turns back into Hangul. Kanji, kana and full-width marks in
+// the same text keep their exact CP932 form. False when a glyph has no slot and no exact CP932 form.
 inline bool hasHangul(const wchar_t* text) {
     if (!text) return false;
     for (; *text; ++text) if (*text>=0xac00 && *text<=0xd7a3) return true;
+    return false;
+}
+inline bool hasWideText(const wchar_t* text) {
+    if (!text) return false;
+    for (; *text; ++text) if (*text>127) return true;
     return false;
 }
 inline bool encodeKoreanResource(const wchar_t* text,std::string& out) {
@@ -147,7 +154,14 @@ inline bool encodeKoreanResource(const wchar_t* text,std::string& out) {
     for (; *text; ++text) {
         if (*text<128) {out.push_back(static_cast<char>(*text));continue;}
         size_t n=0;
-        if (!koreanGlyphIndex(*text,n)) return false;
+        if (!koreanGlyphIndex(*text,n)) {
+            char native[2];BOOL replaced=FALSE;
+            const int size=*text>=0xe000 && *text<=0xf8ff ? 0 :
+                WideCharToMultiByte(932,WC_NO_BEST_FIT_CHARS,text,1,native,2,nullptr,&replaced);
+            if (size<1 || replaced) return false;
+            out.append(native,static_cast<size_t>(size));
+            continue;
+        }
         unsigned trail=0x40+static_cast<unsigned>(n%188);
         if (trail>=0x7f) ++trail;
         out.push_back(static_cast<char>(0xf0+n/188));out.push_back(static_cast<char>(trail));
