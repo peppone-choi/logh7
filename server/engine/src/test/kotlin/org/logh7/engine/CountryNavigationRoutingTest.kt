@@ -223,6 +223,8 @@ class CountryNavigationRoutingTest {
         for(player in listOf(docked,boarded)) {
             val departed=assertNotNull(apply(player,PlaceMove.SwitchMode(5),revolted).player)
             assertEquals(listOf(0,5,2487),listOf(departed.baseId,departed.mode,departed.grid))
+            assertTrue(departed.cpPaused,"leaving beside a hostile base starts a battle")
+            assertNotNull(departed.motion)
         }
         assertNull(apply(docked,PlaceMove.Dock(0,5),revolted).rejection)
         // Leaving is all that opens: the rebels' base still refuses docking and its guarded rooms.
