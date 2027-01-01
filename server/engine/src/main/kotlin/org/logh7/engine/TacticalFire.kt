@@ -62,7 +62,7 @@ internal object TacticalCombat {
     internal fun unit(id:Int,grid:Int,stocks:PlanetStocks,galaxy:Galaxy,players:Map<String,Navigator>):Target? {
         if(id>1_000_000) {
             val victim=players.entries.singleOrNull { (_,p)->p.unitId==id && p.grid==grid && p.baseId==0 &&
-                p.cpPaused && p.hull!=null } ?: return null
+                p.cpPaused && p.hull!=null && !BattleDeath.deceased(stocks,p.characterId) } ?: return null
             return Target(personal=victim.key to victim.value,
                 spec=UnitSpecifications.ships.single {it.kind==victim.value.hull!!.kind})
         }
@@ -176,7 +176,8 @@ internal object TacticalCombat {
 
     internal fun strike(session:SessionState,galaxy:Galaxy,players:MutableMap<String,Navigator>,stocks:PlanetStocks,
         source:Int,grid:Int,sequence:Long,seconds:Long,targetId:Int,weapon:TacticalWeapon,
-        mount:TacticalWeaponMount,effect:Int,origin:TacticalPose,victim:Target):Pair<PlanetStocks,TacticalImpact> {
+        mount:TacticalWeaponMount,effect:Int,origin:TacticalPose,victim:Target,
+        victimPose:TacticalPose?=null):Pair<PlanetStocks,TacticalImpact> {
         var inventory=stocks
         val armor = GuardCombat.armor(victim.spec.number("装甲:前"),victim.regular?.first,victim.regular?.second?.id ?: 0)
         val divisor = 100L * maxOf(1, if(victim.pirate!=null) armor*3/2 else armor)
@@ -211,7 +212,7 @@ internal object TacticalCombat {
         } else {
             val (victimAccount,defender)=checkNotNull(victim.personal)
             val hull=checkNotNull(defender.hull).settle(seconds,defender.energy ?: TacticalEnergy.ZERO)
-            val pose=defender.motion?.pose(seconds,defender.posture,galaxy,stocks) ?:
+            val pose=victimPose ?: defender.motion?.pose(seconds,defender.posture,galaxy,stocks) ?:
                 TacticalDeployment.initial(defender.unitId,defender.grid,players.values,inventory,galaxy)
             val angle=kotlin.math.atan2(origin.position.x-pose.position.x,origin.position.y-pose.position.y)-pose.direction
             val circle=2*Math.PI
@@ -333,16 +334,25 @@ internal object TacticalCombat {
             var next = player.copy(fire = fire.copy(pending = null))
             val victim = target(shot.target,shot.grid,TacticalAuthority.camp(player,inventory),inventory,galaxy,players,
                 session.eliminated.keys)
+            // Movement progress can replace a completed path with its final position before a late shot settles.
+            val overdue=shot.firesAt<now
+            val posePlayers:Map<String,Navigator> = if(overdue)original else players
+            val poseStocks=if(overdue)stocks else inventory
+            val poseVictim=if(overdue)target(shot.target,shot.grid,TacticalAuthority.camp(player,inventory),stocks,galaxy,original,
+                session.eliminated.keys) else victim
             if (session.ended == null && player.cpPaused && player.grid == shot.grid && player.baseId == 0 &&
-                victim != null && (player.charge == null || player.charge.at <= shot.firesAt)) {
+                victim != null && poseVictim != null && (player.charge == null || player.charge.at <= shot.firesAt)) {
                 val charge = player.charge?.settle(shot.firesAt, player.energy ?: TacticalEnergy.ZERO)
                 val spec = UnitSpecifications.ships.single { it.kind == shot.shipKind }
                 val mount = TacticalArmaments.mount(spec, shot.weapon)
-                val effect = effectiveness(player, mount, victim, shot.firesAt, players.values, inventory, galaxy)
+                val shooter=posePlayers.getValue(account)
+                val effect = effectiveness(shooter, mount, poseVictim, shot.firesAt, posePlayers.values, poseStocks, galaxy)
                 if (effect > 0 && ready(charge, shot.weapon) && player.supplies >= supplyCost(mount, shot.weapon)) {
-                    val origin=player.motion?.pose(shot.firesAt,player.posture,galaxy,stocks) ?: TacticalDeployment.initial(player.unitId,player.grid,players.values,inventory,galaxy)
+                    val origin=shooter.motion?.pose(shot.firesAt,shooter.posture,galaxy,stocks) ?:
+                        TacticalDeployment.initial(player.unitId,player.grid,posePlayers.values,poseStocks,galaxy)
                     val resolved=strike(session,galaxy,players,inventory,player.unitId,shot.grid,shot.sequence,
-                        shot.firesAt,shot.target,shot.weapon,mount,effect,origin,victim)
+                        shot.firesAt,shot.target,shot.weapon,mount,effect,origin,victim,
+                        TacticalFleetAttack.pose(poseVictim,shot.firesAt,posePlayers,poseStocks,galaxy))
                     inventory=resolved.first
                     val hit=resolved.second.hit
                     val spent = when(shot.weapon) {

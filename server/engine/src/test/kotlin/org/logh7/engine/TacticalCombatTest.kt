@@ -563,6 +563,61 @@ class TacticalCombatTest {
         assertEquals(10000,nav.snapshot(1).getValue("pilot").supplies)
     }
 
+    @Test fun lateSettlementUsesTheScheduledFlagshipShotPoseAndShieldFace() {
+        val firesAt=now+120
+        for(inRangeAtDeadline in listOf(true,false)) {
+            fun settle(at:Long):Triple<List<TacticalImpact>,Navigator,Navigator> {
+                val s=state()
+                val start=TacticalPoint(180f,-95f);val away=TacticalPoint(180f,-77f)
+                // The victim faces the shooter at the deadline, then turns away while the settlement is late.
+                val facing=Math.PI.toFloat()
+                val shooter=s.players.getValue("pilot").copy(charge=TacticalCharge(now,24000,24000))
+                val victim=shooter.copy(characterId=10001,country=Power.EMPIRE.country,shipStyle=ShipStyleId.fromLegacy(Power.EMPIRE),
+                    energy=TacticalEnergy(List(11){if(it==0)100 else 0}),charge=null,hull=FlagshipHull(0,now),
+                    motion=TacticalMotion(2488,now,TacticalPose(start,facing),1f,0f,
+                        if(inRangeAtDeadline)listOf(away) else listOf(away,start),waitSeconds=if(inRangeAtDeadline)120 else 102))
+                s.players=mapOf("pilot" to shooter,"victim" to victim)
+                val nav=Navigation(galaxy,s.nav,NavigationPolicy());val p=production(s)
+                val shot=request.copy(tacticalShoot=TacticalShoot(listOf(1010000),TacticalWeapon.GUN.wire,1,victim.unitId))
+                assertNotNull(TacticalCombat.accept(shot,session,galaxy,nav,p.snapshot(1)!!,s.commit,24).player)
+                val hits=TacticalCombat.settle(session.copy(gameMillis=at*1000),galaxy,nav,p,s.commit)
+                return Triple(hits,s.players.getValue("pilot"),s.players.getValue("victim"))
+            }
+            val punctual=settle(firesAt);val late=settle(firesAt+60)
+            assertEquals(punctual.first,late.first)
+            assertEquals(punctual.second.supplies,late.second.supplies)
+            assertEquals(punctual.second.fire,late.second.fire)
+            assertEquals(punctual.third.hull,late.third.hull)
+            assertNull(late.second.fire!!.pending)
+            if(inRangeAtDeadline) {
+                assertEquals(firesAt,late.first.single().hit.seconds)
+                assertEquals(0,late.first.single().hit.shieldFace)
+                assertTrue(late.second.supplies<10000)
+            } else {
+                assertTrue(late.first.isEmpty())
+                assertEquals(10000,late.second.supplies)
+            }
+        }
+    }
+
+    @Test fun aDeceasedCharactersRemainingFlagshipIsNotATargetAndSpendsNothing() {
+        val s=state();val shooter=s.players.getValue("pilot");val at=TacticalPoint(180f,-95f)
+        val victim=shooter.copy(characterId=10001,country=Power.EMPIRE.country,shipStyle=ShipStyleId.fromLegacy(Power.EMPIRE),
+            energy=TacticalEnergy.ZERO,charge=null,hull=FlagshipHull(0,now),
+            motion=TacticalMotion(2488,now,TacticalPose(at,0f),0f,0f,listOf(at)))
+        s.players+="victim" to victim
+        val shot=request.copy(tacticalShoot=TacticalShoot(listOf(1010000),TacticalWeapon.MISSILE.wire,1,victim.unitId))
+        assertNotNull(TacticalCombat.accept(shot,session,galaxy,Navigation(galaxy,s.nav,NavigationPolicy()),s.stocks,s.commit,24).player)
+        s.stocks=s.stocks.copy(strategic=s.stocks.strategic.copy(people=mapOf(victim.characterId to StrategicPerson(deceasedAt=1))))
+        val nav=Navigation(galaxy,s.nav,NavigationPolicy());val p=production(s)
+        assertTrue(TacticalCombat.settle(session.copy(gameMillis=(now+120)*1000),galaxy,nav,p,s.commit).isEmpty())
+        val after=s.players.getValue("pilot")
+        assertNull(after.fire!!.pending);assertEquals(shooter.supplies,after.supplies)
+        assertEquals(0L,s.stocks.strategic.people[shooter.characterId]?.merit ?: 0L)
+        assertEquals(NavigationRejection.TARGET,TacticalCombat.accept(shot,session.copy(gameMillis=(now+120)*1000),galaxy,nav,
+            p.snapshot(1)!!,s.commit,24).rejection)
+    }
+
     @Test fun personalShieldDamagePersistsAndFatalOverflowReturnsInDestroyerWithoutGhostFire() {
         val state=state()
         val victimPoint=TacticalPoint(180f,-95f)

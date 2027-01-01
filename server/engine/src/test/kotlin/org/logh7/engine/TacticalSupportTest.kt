@@ -240,6 +240,74 @@ class TacticalSupportTest {
         }
     }
 
+    @Test fun aLostSupplierOrRecipientNeitherConsumesNorCreatesResources() {
+        for(action in TacticalSupportAction.entries)for(change in listOf("source sunk","ship sunk","returned","defected")) {
+            val label="$action, $change"
+            val s=state(repair=action==TacticalSupportAction.REPAIR)
+            val recipient=s.players.getValue("pilot").copy(characterId=10001)
+            s.players=s.players+("recipient" to recipient)
+            val target=if(change=="returned" || change=="defected")recipient.unitId else 2
+            assertNotNull(accept(s,Navigation(galaxy,s.nav,NavigationPolicy()),production(s),request(action,target)).player,label)
+            fun lose(unit:Int,boats:Int) {
+                s.stocks=s.stocks.copy(outfits=s.stocks.outfits+(1 to TacticalLosses.apply(s.stocks.outfits.getValue(1),unit,boats)))
+            }
+            when(change) {
+                "source sunk" -> lose(1,300)
+                "ship sunk" -> lose(2,300)
+                "returned" -> s.players=s.players+("recipient" to recipient.copy(grid=2487,cpPaused=false,motion=null))
+                else -> s.players=s.players+("recipient" to recipient.copy(country=Power.ALLIANCE.country,
+                    shipStyle=ShipStyleId.fromLegacy(Power.ALLIANCE),hull=FlagshipHull(89,now,hp=40)))
+            }
+            val before=s.stocks.outfits.getValue(1);val changed=s.players.getValue("recipient")
+            val nav=Navigation(galaxy,s.nav,NavigationPolicy());val p=production(s)
+            val out=mutableListOf<TacticalSupportResult>()
+            settle(s,nav,p,now+120,out);settle(s,nav,p,now+120,out)
+            // A sunk supplier loses its order with its hull, so only a surviving supplier reports a cancellation.
+            if(change=="source sunk")assertTrue(out.isEmpty(),label) else assertTrue(out.single().cancelled,label)
+            val after=s.stocks.outfits.getValue(1)
+            assertEquals(OutfitSupplies.distribution(before),OutfitSupplies.distribution(after),label)
+            assertEquals(before.supplies,after.supplies,label)
+            assertEquals(before.activeShips!!.values.map {it.boats to it.damaged},after.activeShips!!.values.map {it.boats to it.damaged},label)
+            assertTrue(after.activeShips.values.all {it.support==null},label)
+            assertEquals(changed.supplies,s.players.getValue("recipient").supplies,label)
+            assertEquals(changed.hull!!.hp,s.players.getValue("recipient").hull!!.hp,label)
+        }
+    }
+
+    @Test fun fireAndSupplyDueTogetherSettleOnceAcrossASaveFailureAndReopening() {
+        val s=state()
+        val enemy=s.stocks.outfits.getValue(2);val point=TacticalPoint(2f,.5f)
+        s.stocks=s.stocks.copy(outfits=s.stocks.outfits+(2 to enemy.copy(activeShips=ActiveShipUnits(enemy.activeShips!!.values.map {
+            it.copy(tactical=NpcTacticalState(TacticalMotion(2488,now,TacticalPose(point,0f),0f,0f,listOf(point)),now,now))}))))
+        val boats=enemy.activeShips.values.single().boats
+        var nav=Navigation(galaxy,s.nav,NavigationPolicy());var p=production(s)
+        val shot=NavigationRequest("pilot",10000,Power.EMPIRE,"current",1,captainCard=59,shipKind=0,
+            tacticalShoot=TacticalShoot(listOf(1010000),TacticalWeapon.MISSILE.wire,1,99))
+        assertNotNull(accept(s,nav,p,request(TacticalSupportAction.SUPPLY,1010000)).player)
+        assertNull(TacticalCombat.accept(shot,session,galaxy,nav,p.snapshot(1)!!,s.commit,24).rejection)
+        val players=s.players;val stocks=s.stocks
+        val out=mutableListOf<TacticalSupportResult>()
+        s.fail=true
+        assertFailsWith<java.io.IOException> {settle(s,nav,p,now+120,out)}
+        assertTrue(out.isEmpty());assertEquals(players,s.players);assertEquals(stocks,s.stocks)
+        s.fail=false
+        nav=Navigation(galaxy,s.nav,NavigationPolicy());p=production(s)
+        val hits=settle(s,nav,p,now+120,out)
+        val hit=hits.single().hit
+        fun check() {
+            val pilot=s.players.getValue("pilot");val supplier=s.stocks.outfits.getValue(1)
+            assertEquals(10000,pilot.supplies)
+            assertEquals(400+10000-1,pilot.supplies+supplier.supplies)
+            assertEquals(boats-hit.destroyed,s.stocks.outfits.getValue(2).activeShips!!.values.single().boats)
+            assertNull(pilot.fire!!.pending);assertNull(supplier.activeShips!!.values.first().support)
+        }
+        assertTrue(hit.destroyed>0);assertEquals(10000,out.single().targetSupplies);check()
+        assertTrue(settle(s,nav,p,now+120,out).isEmpty());check()
+        nav=Navigation(galaxy,s.nav,NavigationPolicy());p=production(s)
+        assertTrue(settle(s,nav,p,now+240,out).isEmpty());check()
+        assertEquals(1,out.size)
+    }
+
     @Test fun aConfusedSupportShipCannotStartOrFinishACommand() {
         for(action in TacticalSupportAction.entries) {
             val s=state(repair=action==TacticalSupportAction.REPAIR)
