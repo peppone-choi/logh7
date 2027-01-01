@@ -192,13 +192,15 @@ def restore(args: argparse.Namespace) -> None:
     roots = {k: Path(v) for k, v in manifest["roots"].items()}
     characters = roots["characters"] / manifest["characters"]
     accounts = roots["accounts"] / manifest["accounts"] if "accounts" in manifest else None
-    present = characters.exists() or (accounts is not None and accounts.exists()) or \
+    # Siblings may be the only survivors and may not exist in the selected backup.
+    surviving = surviving_files(characters, roots["world"], roots["session"], accounts)
+    present = any(surviving.values()) or characters.exists() or (accounts is not None and accounts.exists()) or \
         any(roots[g].is_dir() and any(roots[g].iterdir()) for g in ("world", "session"))
     if present:
         if not args.force:
             raise SystemExit("state already exists at the backup paths; rerun with --force to replace it")
         saved = Path(f"{archive}.replaced-{time.strftime('%Y%m%d-%H%M%S')}")
-        for group, entries in surviving_files(characters, roots["world"], roots["session"], accounts).items():
+        for group, entries in surviving.items():
             for source, name in entries:
                 target = saved / group / name
                 target.parent.mkdir(parents=True, exist_ok=True)
