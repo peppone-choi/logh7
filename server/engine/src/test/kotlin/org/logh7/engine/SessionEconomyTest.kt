@@ -94,6 +94,12 @@ class SessionEconomyTest {
                 "population ${now.bases.values.sumOf { people(it).population.toLong() }}, national ${now.nationalTreasuries}, " +
                 "local max ${now.bases.values.maxOf { it.treasury }}, capital food ${capitals.map { now.bases.getValue(it).food }}"
             println(report)
+            // evidence:guess — automatic recruiting empties most outposts by day 75; planet-economy.md reports these counts.
+            when (day) {
+                75L -> 154
+                sessionDays -> 158
+                else -> null
+            }?.let { drained -> assertEquals(drained, outposts.count { people(it).adults < 1000 }, report) }
             assertEquals(day, now.producedDays, report)
             for (stock in now.bases.values) {
                 val base = galaxy.conditions.getValue(stock.baseId)
