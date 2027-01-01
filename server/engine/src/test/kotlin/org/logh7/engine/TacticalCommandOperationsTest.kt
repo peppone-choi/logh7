@@ -2031,6 +2031,36 @@ class TacticalCommandOperationsTest {
         assertEquals(experience,s.stocks.social.academy.experience[target.characterId])
     }
 
+    @Test fun boardingAndTargetMissionsRejectOrCancelAnEliminatedTargetWhileOtherEnemiesRemain() {
+        val enemy=Power.ALLIANCE.country
+        val third=CountryId(42)
+        val ongoing=session.copy(countries=setOf(Power.EMPIRE.country,enemy,third))
+        fun defeated(at:Long)=ongoing.copy(gameMillis=at*1000,eliminated=mapOf(enemy to CountryDefeat(EndReason.SYSTEMS_REDUCED,at)))
+        for(command in listOf(TacticalCommand(0x407,listOf(1010000),target=1010003),
+            TacticalCommand(0x421,listOf(1010000),kind=3,target=1010003),TacticalCommand(0x421,listOf(1010000),kind=4,target=99))) {
+            val s=state()
+            val target=Navigator(1,10003,Power.ALLIANCE,2488,100,100,1000,cpPaused=true,hull=FlagshipHull(89,now),motion=motion(0f,.5f))
+            s.players=s.players+mapOf("pilot" to s.players.getValue("pilot").copy(hull=FlagshipHull(4,now)),"enemy" to target,
+                "third" to s.players.getValue("ally").copy(characterId=10002,country=third,motion=motion(200f)))
+            val r=run(s)
+            val req=request(command).copy(shipKind=4)
+            fun accept(phase:SessionState)=TacticalCommandOperations.accept(req,phase,galaxy,r.navigation,r.production,
+                r.production.snapshot(1)!!,s.commit,1)
+            assertEquals(NavigationRejection.TARGET,accept(defeated(now)).rejection,"$command")
+            assertTrue(s.stocks.tacticalCommands.orders.isEmpty())
+            val accepted=accept(ongoing)
+            assertNull(accepted.rejection,"$command")
+            val events=mutableListOf<TacticalCommandResult>()
+            val impacts=TacticalCombat.settle(defeated(assertNotNull(accepted.commandReadyAt)),galaxy,r.navigation,r.production,
+                s.commit,scale=1,onCommand=events::add)
+            assertTrue(events.single {it.order.command==command}.cancelled,"$command")
+            assertTrue(impacts.isEmpty())
+            assertTrue(s.stocks.tacticalCommands.orders.isEmpty())
+            assertTrue(s.stocks.tacticalCommands.missions.values.none {it.mission in 3..4 && !it.completed})
+            assertEquals(target.hull,s.players.getValue("enemy").hull)
+        }
+    }
+
     @Test fun boardingCancelsTheInjuredCommandersAdmittedFleetRetreat() {
         val s = state()
         val source = s.players.getValue("pilot").copy(hull = FlagshipHull(4, now))
