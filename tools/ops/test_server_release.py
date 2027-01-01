@@ -2,6 +2,7 @@
 import hashlib
 import io
 import json
+import os
 import struct
 import subprocess
 import sys
@@ -10,6 +11,7 @@ import time
 import unittest
 import zipfile
 from contextlib import redirect_stdout
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
 
@@ -529,10 +531,10 @@ class BackupBeforeActivationTest(unittest.TestCase):
             server_release.main(["--health", "", command, *map(str, args), "--releases", str(self.releases)])
         return out.getvalue()
 
-    def back_up(self, name):
+    def back_up(self, name, *options):
         archive = self.root / name
         with redirect_stdout(io.StringIO()):
-            state_backup.main(["--health", "", "backup", "--characters", str(self.characters), "--world", str(self.world),
+            state_backup.main(["--health", "", "backup", *options, "--characters", str(self.characters), "--world", str(self.world),
                                "--session", str(self.session), "--out", str(archive)])
         return archive
 
@@ -608,12 +610,14 @@ class BackupBeforeActivationTest(unittest.TestCase):
         return archive
 
     def run_printed(self, text):
-        """Run every printed tool line in a shell, exactly as shown, and return the psql lines."""
+        """Run every printed tool line exactly as shown, where the text says to, and return the PostgreSQL lines."""
         lines = [line.strip() for line in text.splitlines() if line.startswith("  ")]
+        database = [line for line in lines if line.startswith(("psql", "pg_dump"))]
         for line in lines:
-            if not line.startswith("psql"):
-                subprocess.run(line, shell=True, check=True, capture_output=True)
-        return [line for line in lines if line.startswith("psql")]
+            if line not in database:
+                shell = ["powershell", "-NoProfile", "-Command", line] if os.name == "nt" else ["sh", "-c", line]
+                subprocess.run(shell, check=True, capture_output=True)
+        return database
 
     def with_definitions_reader(self, name):
         with zipfile.ZipFile(self.root / f"build-{name}" / "lib" / "persistence.jar", "a") as jar:
@@ -640,7 +644,12 @@ class BackupBeforeActivationTest(unittest.TestCase):
             with self.assertRaises(SystemExit) as refused:
                 self.release("rollback")
             self.assertEqual(out[out.index("to go back"):].strip(), str(refused.exception).split("\n", 1)[1].strip())
-            self.assertEqual([state_backup.definitions_line(live / "definitions" / "definitions.sql")], self.run_printed(out))
+            expected = [line.strip() for line in state_backup.definitions_lines(live / "definitions" / "definitions.sql")
+                        if line.startswith("  ")]
+            self.assertEqual(3, len(expected))  # look at the target, keep it, replace it
+            self.assertIn(".database-before-restore", expected[1])
+            self.assertEqual(expected, self.run_printed(out))
+            self.assertIn("Never write the password in a command", out)
             self.assertEqual("pilot=played-on\n", self.characters.read_text())
             self.assertEqual("old-db", self.active())
 
@@ -648,10 +657,30 @@ class BackupBeforeActivationTest(unittest.TestCase):
         self.with_definitions_reader("new")
         old = self.live("old-live", "2026-12-31T00:00:00.000000000")
         options = ("--backup", self.back_up("latest"), "--backup", old, "--definitions-db")
-        with self.assertRaisesRegex(SystemExit, "made at 2026-12-31T00:00:00.*--accept-old-definitions"):
+        with self.assertRaisesRegex(SystemExit, "made at 2026-12-31 00:00:00.*--accept-old-definitions"):
             self.release("activate", "new-db", *options)
         self.assertIsNone(self.active())
-        self.assertIn("2026-12-31T00:00:00", self.release("activate", "new-db", *options, "--accept-old-definitions"))
+        # Without --definitions-db the old database is neither checked nor offered on the way back.
+        self.release("activate", "old", *options[:2])
+        out = self.release("activate", "new", *options[:4])
+        self.assertIn("it is not used", out)
+        self.assertNotIn("psql", out)
+        self.release("rollback")
+        self.assertIn("2026-12-31 00:00:00", self.release("activate", "new-db", *options, "--accept-old-definitions"))
+
+    def test_the_age_of_a_definitions_backup_counts_its_time_zone(self):
+        self.with_definitions_reader("new")
+        latest = self.back_up("latest")
+        now = datetime.now(timezone.utc)
+        old = {hours: self.live(f"old{hours}", (now - timedelta(hours=2)).astimezone(timezone(timedelta(hours=hours)))
+                                .isoformat(timespec="seconds")) for hours in (-5, 9)}
+        for archive in old.values():
+            with self.assertRaisesRegex(SystemExit, "not within the last hour"):
+                self.release("activate", "new-db", "--backup", latest, "--backup", archive, "--definitions-db")
+        # The newest in real time wins, although its local clock reads hours earlier than the other one's.
+        fresh = self.live("fresh", now.astimezone(timezone(timedelta(hours=-5))).isoformat(timespec="seconds"))
+        out = self.release("activate", "new-db", "--backup", latest, "--backup", old[9], "--backup", fresh, "--definitions-db")
+        self.assertIn(str(fresh), out)
 
     def test_two_worlds_one_without_characters_are_both_covered_and_restored(self):
         first = (self.characters, self.world, self.session)
@@ -662,8 +691,9 @@ class BackupBeforeActivationTest(unittest.TestCase):
         self.session.mkdir()
         (self.world / "CURRENT").write_text("beta")
         self.save(3)
-        both = ("--backup", alpha, "--backup", self.back_up("beta"))
+        both = ("--backup", alpha, "--backup", self.back_up("beta", "--no-characters"))
         out = self.release("activate", "old", *both)
+        self.assertIn(f"world without characters: {self.world.resolve()}", out)
         self.assertIn(str(self.world.resolve()), out)
         self.assertIn("WARNING: no account file", out)
         with self.assertRaisesRegex(SystemExit, "the last activation also covered .*beta.*--fewer-worlds"):

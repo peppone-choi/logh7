@@ -46,8 +46,8 @@ import zipfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from state_backup import (DEFAULT_HEALTH, DEFINITIONS, definitions_line, load, server_running, sha256,  # noqa: E402
-                          state_files, tool_line)
+from state_backup import (DEFAULT_HEALTH, DEFINITIONS, RUN_LINES, created_at, definitions_lines, has_characters,  # noqa: E402
+                          load, server_running, sha256, state_files, tool_line)
 
 MANIFEST = "release.json"
 # What the last activation left behind: the release it came from, its backups and the checked state paths.
@@ -418,16 +418,16 @@ def write_file(path: Path, text: str) -> None:
     partial.replace(path)
 
 
-def backed_up_state(archives: list[Path]) -> tuple[dict[str, list[Path]], list[Path], list[tuple[str, Path]]]:
+def backed_up_state(archives: list[Path]) -> tuple[dict[str, list[Path]], list[Path], list[tuple[tuple[int, int], Path]]]:
     """(state paths whose backup equals the files on disk, those backups, [(time, backup)] with the definitions DB)."""
     covered: dict[str, list[Path]] = {"characters": [], "world": [], "session": [], "accounts": []}
     current: list[Path] = []
-    databases: list[tuple[str, Path]] = []
+    databases: list[tuple[tuple[int, int], Path]] = []
     older: list[tuple[Path, dict[str, Path], list[str]]] = []
     for archive in archives:
         manifest = load(archive)
         if any(entry["group"] == DEFINITIONS for entry in manifest["files"]):
-            databases.append((manifest["created"], archive))
+            databases.append((created_at(manifest), archive))
         roots = {group: Path(root) for group, root in manifest["roots"].items()}
         paths = {"characters": roots["characters"] / manifest["characters"], "world": roots["world"], "session": roots["session"]}
         if "accounts" in manifest:
@@ -439,6 +439,9 @@ def backed_up_state(archives: list[Path]) -> tuple[dict[str, list[Path]], list[P
             older.append((archive, paths, changed))
             continue
         current.append(archive)
+        if not has_characters(manifest):
+            print(f"world without characters: {paths['world']} (no file at {paths['characters']}). If it has characters, "
+                  "do not start the new release: the path is wrong and they are not backed up")
         for group, path in paths.items():
             covered[group].append(path)
     # A live backup is given for its database; its world still needs a backup taken after the server stopped.
@@ -488,11 +491,14 @@ def require_backup(archives: list[Path], given: dict[str, list[Path]], record: d
             raise SystemExit("no backup of the country definitions database; also pass the server's live backup as --backup "
                              "(nothing was changed)")
         return covered, current, None
-    created, database = databases[-1]
-    print(f"definitions database backup: {created[:19]} {database}")
-    age = time.time() - time.mktime(time.strptime(created[:19], "%Y-%m-%dT%H:%M:%S"))
-    if args.definitions_db and abs(age) > DEFINITIONS_MAX_AGE_SECONDS and not args.accept_old_definitions:
-        raise SystemExit(f"the definitions database backup was made at {created[:19]}, not within the last hour; definitions "
+    (seconds, _), database = databases[-1]
+    created = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(seconds)) + " (this computer's time)"
+    print(f"definitions database backup: {created} {database}")
+    if not args.definitions_db:
+        print("it is not used; add --definitions-db when full country definitions are published in that database")
+        return covered, current, None
+    if abs(time.time() - seconds) > DEFINITIONS_MAX_AGE_SECONDS and not args.accept_old_definitions:
+        raise SystemExit(f"the definitions database backup was made at {created}, not within the last hour; definitions "
                          "published after it would be lost on the way back. Start the server, make a new live backup and stop "
                          "it again, or pass --accept-old-definitions when nothing was published since (nothing was changed)")
     script = next(entry["name"] for entry in load(database)["files"] if entry["group"] == DEFINITIONS)
@@ -501,13 +507,12 @@ def require_backup(archives: list[Path], given: dict[str, list[Path]], record: d
 
 def way_back(releases: Path, health: str | None, backups: list[str], script: str | None) -> str:
     """The commands that undo the last activation. Each indented line runs as printed."""
-    lines = ["to go back, stop the server and run these lines one by one:"]
+    lines = ["to go back, stop the server and " + RUN_LINES]
     lines += ["  " + tool_line("state_backup.py", health, "restore", "--force", Path(path).resolve()) for path in backups]
     if script:
-        lines += ["definitions database only, with the psql connection of LOGH7_DEFINITIONS_JDBC_URL"
-                  + (":" if str(Path(script).parent.parent) in backups else
-                     " (never run state_backup.py restore on this backup, its world files are older):")]
-        lines += ["  " + definitions_line(Path(script))]
+        if str(Path(script).parent.parent) not in backups:
+            lines += [f"never run state_backup.py restore on {Path(script).parent.parent}: its world files are older"]
+        lines += definitions_lines(Path(script))
     return "\n".join([*lines, "then:", "  " + tool_line("server_release.py", health, "rollback", "--releases", releases.resolve())])
 
 
