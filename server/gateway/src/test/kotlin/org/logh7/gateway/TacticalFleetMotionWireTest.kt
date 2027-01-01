@@ -112,4 +112,31 @@ class TacticalFleetMotionWireTest {
             assertEquals(10000,savedStocks.outfits.getValue(1).supplies)
         }
     }
+
+    @Test fun aMoveFromAFlagshipThatLeftTheFieldIsRefusedWithoutClosingTheConnection() {
+        val galaxy=Galaxy(listOf(GalaxySystem(3,2487,4,"Home",3)),
+            listOf(GalaxyBase(1000,2487,80,0,"Home",0,20f,86400,0,0f,2f)),Power.entries.associateWith {2487})
+        var savedPlayers=mapOf("load-000" to Navigator(1,10000,Power.EMPIRE,2487,1000,1000,900,baseId=1000,mode=4,returnBase=1000))
+        var savedStocks=PlanetStocks(1,0,mapOf(1000 to PlanetStock(1000,2,0,100,100,100)),deploymentInitialized=true)
+        val nav=object:NavigationStore {override fun load()=savedPlayers;override fun save(players:Map<String,Navigator>){savedPlayers=players}}
+        val stock=object:PlanetStockStore {override fun load()=savedStocks;override fun save(stocks:PlanetStocks){savedStocks=stocks}}
+        val commit=WorldStateCommitter {p,s->savedPlayers=p.toMap();savedStocks=checkNotNull(s)}
+        LoadFixture(directory,1,LoadMetrics(),galaxy,ticking=false,navigationStore=nav,stockStore=stock,
+            worldStateCommitter=commit,powerByIndex={2}).use {fixture ->
+            val client=fixture.join(fixture.account(0),true,false).client
+            fun through(opcode:Int)=generateSequence {client.receive()}.take(500).first {ByteBuffer.wrap(it).getShort(4).toInt()==opcode}
+            client.send(SyntheticClient.opcode(0x0f00));through(0x0f01)
+            for(opcode in listOf(0x0400,0x0402)) {
+                val packet=org.logh7.protocol.TacticalMoveMessages.reply(org.logh7.protocol.TacticalMoveMessages.Move(10000,
+                    listOf(org.logh7.protocol.TacticalMoveMessages.Unit(1010000,1f,org.logh7.protocol.TacticalMoveMessages.Point(3f,4f,0f))),
+                    1f,0f,listOf(org.logh7.protocol.TacticalMoveMessages.Point(0f,10f,0f)),opcode==0x0402),0,0)
+                client.send(packet.copyOfRange(4,packet.size))
+                val fields=ByteBuffer.wrap(through(opcode))
+                assertEquals(1,fields.int);assertEquals(1010000,fields.getInt(19))
+                assertEquals(3f,fields.getFloat(27));assertEquals(4f,fields.getFloat(31));assertEquals(0f,fields.getFloat(39))
+            }
+            client.send(SyntheticClient.opcode(0x0300));through(0x0301)
+            assertEquals(1000,savedPlayers.getValue("load-000").baseId)
+        }
+    }
 }

@@ -41,7 +41,9 @@ object BlackHoleTides {
     /** A still unit in a gravity zone starts drifting to the edge; moving, turning or edge units are left alone.
      * [maxVelocity] is the unit's own parallel-move limit (a flagship's engine output); none means no drift. */
     fun drift(galaxy: Galaxy, motion: TacticalMotion, now: Long, maxVelocity: Float = DRIFT_VELOCITY): TacticalMotion? {
-        if (motion.velocity != 0f || motion.rotation != null || motion.turnRate > 0f) return null
+        // An arrived path keeps its turn rate; only one still holding a destination (no engine output) is left alone.
+        val waiting = motion.turnRate > 0f && motion.waypoints != listOf(motion.origin.position)
+        if (motion.velocity != 0f || motion.rotation != null || waiting) return null
         val edge = edge(galaxy, motion.grid) ?: return null
         val pose = motion.pose(now)
         val velocity = minOf(DRIFT_VELOCITY, maxVelocity)
