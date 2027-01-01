@@ -149,8 +149,10 @@ class GameCommunication(private val presence:GamePresence,private val generation
             mail.card==post && pendingRecipient(mail,owner.character,membership,offices) ||
                 REPLY_ROWS && !mail.pending && mail.sender==owner.character && mail.senderCard==post
             else mail.pending && mail.sender==owner.character && mail.senderCard==post
-        // 004c2710 only logs past 300 rows and keeps writing behind its buffer: waiting rows first, then the newest answers.
-        val shown=state.mails.filter(::listed).sortedWith(compareByDescending<ProposalMail> {it.pending}.thenByDescending {it.id})
+        // 004c2710 only logs past 300 rows and keeps writing behind its buffer: waiting rows first,
+        // soonest to expire, then the newest answers.
+        val (waiting,answered)=state.mails.filter(::listed).partition {it.pending}
+        val shown=(waiting.sortedWith(compareBy({it.expiresAt},{it.id}))+answered.sortedByDescending {it.id})
             .take(PROPOSAL_ROWS).sortedBy {it.id}
         for(mail in shown) {
             val type=if(mail.order)1 else 0
@@ -252,8 +254,9 @@ class GameCommunication(private val presence:GamePresence,private val generation
                 val second=directory(expected,command.second.id) ?: return refused("명함을 교환할 상대를 찾을 수 없습니다.")
                 engine.synchronize(first);engine.synchronize(second)
                 require(first.character!=second.character)
-                offers.entries.removeIf {it.value.expires<=now() || it.key.first!=expected}
                 val key=Triple(expected,first.character,second.character)
+                val offer=offers[key]
+                offers.entries.removeIf {it.value.expires<=now() || it.key.first!=expected}
                 if(command.phase==1) {
                     own(command.first)
                     val recipient=presence.communicationMember(expected,second.character)
@@ -265,10 +268,16 @@ class GameCommunication(private val presence:GamePresence,private val generation
                     listOf(Wire.exchange(Wire.Exchange(peer(first),offered(recipient,second),1,0)))
                 } else {
                     require(command.phase==3 && command.result in 1..2);own(command.second)
-                    val offer=offers.remove(key) ?: return refused("명함 교환 요청이 이미 끝났습니다. 다시 요청해 주세요.")
-                    val sender=presence.communicationMember(offer.from)
-                    if(offer.to!=connection || sender==null || sender.character.id.toInt()!=first.character || !sameChat(sender,actor))
-                        return refused("상대가 자리를 옮겼거나 접속을 마쳐 명함을 교환하지 못했습니다.")
+                    val current=offers.remove(key)!=null
+                    val sender=offer?.let {presence.communicationMember(it.from)}?.takeIf {
+                        it.player.generation==expected && it.character.id.toInt()==first.character}
+                    if(offer==null || !current || offer.to!=connection || sender==null || !sameChat(sender,actor)) {
+                        // 0054a57b shows result 3 of phase 4 as a failed exchange; the requester waits for nothing else.
+                        if(sender!=null)publish(expected,first,listOf(
+                            Wire.exchange(Wire.Exchange(peer(first),offered(actor,second),4,3))),connection)
+                        return refused(if(!current)"명함 교환 요청이 이미 끝났습니다. 다시 요청해 주세요."
+                            else "상대가 자리를 옮겼거나 접속을 마쳐 명함을 교환하지 못했습니다.")
+                    }
                     val result=if(command.result==2)2 else if(engine.exchange(first,second))1 else 3
                     val packet=Wire.exchange(Wire.Exchange(peer(first),peer(second),4,result))
                     // Only an accepted card names the real person; a refusal keeps the identities of the offer.

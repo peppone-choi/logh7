@@ -23,13 +23,14 @@ class MailHookTests(unittest.TestCase):
     def test_every_patch_matches_complete_original_instruction(self):
         header=(catalog.ROOT/'client-compat/mail_input.h').read_text('utf-8')
         rows=re.findall(r'\{(0x[0-9a-f]+),(\d+),\{([^}]+)\},MAIL_TARGET\((\w+)\),(true|false)\}',header)
-        self.assertEqual(20,len(rows))
+        self.assertEqual(21,len(rows))
         targets={
             'sendMailInput':0x4b4b60,'mailTitlePool':0x4eaaf0,'mailBodyPool':0x4eaaf0,
             'finishMailInput':0x53a670,'mailDefaultTitle':0x522010,
             'mailLineLeadByte':0x53cf60,'messengerEnterBridge':0x4eaaf0,
             'messengerButtonBridge':0x4eaaf0,'displayNameCString':0x4eacf0,
-            'mailEditorTick':0x539ce0,'mailReceive':0x4ba2b0,'mailNativeSend':0x4b78a0}
+            'mailEditorTick':0x539ce0,'mailReceive':0x4ba2b0,'mailNativeSend':0x4b78a0,
+            'messengerTick':0x543570}
         seen=set()
         for address,size,encoded,function,call in rows:
             address=int(address,16);size=int(size);self.assertNotIn(address,seen);seen.add(address)

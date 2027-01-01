@@ -395,59 +395,134 @@ static bool wideResourceTest() {
     return count==121;
 }
 static bool mailDeliveryTest() {
-    logh::MailDelivery delivery;
+    logh::MailDelivery mail;
     int editor=0,session=0,other=0;
-    if (!delivery.begin(&editor,&session,10000,10001,0x81234567,0x76543210,L"한글 제목",L"초안\n본문")) return false;
-    if (delivery.begin(&editor,&session,10000,10001,0x81234568,0,L"중복",L"송신")) return false;
-    delivery.accepted(&other,10000,10001,0x76543210);
-    delivery.accepted(&session,10001,10000,0x76543210);
-    delivery.accepted(&session,10000,10001,1);
-    delivery.rejected(&session,0x0f11);
-    if (delivery.response || delivery.body!=L"초안\n본문") return false;
-    delivery.rejected(&session,0x0f10);
-    if (delivery.response!=2 || !delivery.draftOpen || delivery.title!=L"한글 제목") return false;
-    delivery.reset();
-    if (!delivery.begin(&editor,&session,10000,10001,0x81234568,7,L"수정",L"재편집")) return false;
-    delivery.accepted(&session,10000,10001,7);
-    if (delivery.response!=1) return false;
-    delivery.reset();
-    return !delivery.pending && !delivery.context && delivery.title.empty() &&
-        !delivery.begin(&editor,&session,10000,10001,0xffffffff,7,L"",L"");
+    const std::wstring title=L"한글 제목",body=L"초안\n본문";
+    if(mail.add(&editor,nullptr,1,2,title,body) || mail.pending || !mail.add(&editor,&session,1,2,title,body))return false;
+    if(mail.ready() || mail.send(0x80000001,11,0))return false; // Nothing leaves before the press is over.
+    mail.collecting=false;
+    if(mail.send(0xffffffff,7,0) || mail.send(1,7,0) || mail.waiting || mail.attempts.size())return false;
+    if(!mail.send(0x80000001,11,0) || mail.add(&editor,&session,1,3,title,body) || mail.recipients.size()!=1 || mail.incomplete)return false;
+    mail.accepted(&other,1,2,11);mail.accepted(&session,2,1,11);mail.accepted(&session,1,2,12);
+    mail.rejected(&session,0x0f11);mail.rejected(&other,0x0f10);
+    if(!mail.waiting || mail.finished())return false;
+    mail.rejected(&session,0x0f10,L"거절 이유");
+    if(!mail.finished() || mail.complete() || !mail.draftOpen || mail.title!=title || mail.body!=body ||
+        !mail.notice().empty())return false; // The server's own text is enough.
+    mail.stop();
+    // The line breaks the CD adds to a restored draft do not make another letter; a changed word does.
+    if(!mail.add(&editor,&session,1,2,title,L"초안\n\n본문") || mail.attempts.size()!=1 || mail.body!=body)return false;
+    mail.cancel();
+    if(mail.pending || !mail.add(&editor,&session,1,2,title,L"초안\n본론") || mail.attempts.size())return false;
+    mail.reset();
+    return !mail.pending && !mail.context && mail.title.empty();
 }
-/** An office recipient is every current holder: one press, one mail each, and the draft closes only if all were stored. */
+/** An office recipient is every current holder: one press, one mail each, and nobody ever gets the same letter twice. */
 static bool mailRecipientsTest() {
-    logh::MailDelivery delivery;int editor=0,session=0,other=0;
+    logh::MailDelivery mail;int editor=0,session=0,other=0;
     const std::wstring title=L"직무 연락",body=L"본문";
-    if(delivery.follow(&editor,&session,1,2,title,body) || !delivery.begin(&editor,&session,1,2,0x80000001,11,title,body))return false;
-    if(!delivery.follow(&editor,&session,1,3,title,body) || !delivery.follow(&editor,&session,1,3,title,body) ||
-        !delivery.follow(&editor,&session,1,2,title,body) || !delivery.follow(&editor,&session,1,4,title,body) ||
-        delivery.following.size()!=2)return false; // each person once
-    if(delivery.follow(&other,&session,1,5,title,body) || delivery.follow(&editor,&session,1,5,title,L"다른 글") ||
-        delivery.follow(&editor,&session,1,0,title,body))return false;
-    delivery.collecting=false; // the press is over
-    if(delivery.follow(&editor,&session,1,5,title,body) || delivery.next(0x80000002,12))return false; // unanswered
-    delivery.rejected(&session,0x0f10);
-    if(!delivery.next(0x80000002,12) || delivery.recipient!=3 || delivery.response || !delivery.pending || delivery.title!=title)return false;
-    delivery.accepted(&session,1,2,11); // a late answer of the first mail is not the second's
-    if(delivery.response)return false;
-    delivery.accepted(&session,1,3,12);
-    if(!delivery.next(0x80000003,13) || delivery.recipient!=4)return false;
-    delivery.accepted(&session,1,4,13);
-    if(delivery.next(0x80000004,14) || delivery.stored())return false; // one refusal keeps the draft
-    delivery.reset();
-    if(!delivery.begin(&editor,&session,1,2,0x80000005,15,title,body) || !delivery.follow(&editor,&session,1,3,title,body))return false;
-    delivery.accepted(&session,1,2,15);
-    if(!delivery.next(0x80000006,16))return false;
-    delivery.accepted(&session,1,3,16);
-    return !delivery.next(0x80000007,17) && delivery.stored();
+    auto press=[&](std::initializer_list<unsigned> people) {
+        for(unsigned id:people)if(!mail.add(&editor,&session,1,id,title,body))return false;
+        mail.collecting=false;return true;
+    };
+    if(!press({2,3,3,2,4}) || mail.recipients.size()!=3)return false;
+    if(!mail.send(0x80000001,11,0) || mail.recipient()!=2)return false;
+    mail.accepted(&session,1,2,11);
+    if(!mail.send(0x80000002,12,0) || mail.recipient()!=3)return false;
+    mail.rejected(&session,0x0f10,L"상대의 받은 편지함이 가득 찼습니다.");
+    if(!mail.send(0x80000003,13,0) || mail.recipient()!=4)return false;
+    mail.accepted(&session,1,2,11); // A repeated answer of the first is not the third's.
+    if(!mail.waiting)return false;
+    mail.accepted(&session,1,4,13);
+    if(!mail.finished() || mail.complete() || mail.delivered()!=2)return false;
+    if(mail.notice().find(L"이미 2명에게 전달")!=0 || mail.notice().find(L"가득 찼습니다")==std::wstring::npos ||
+        mail.notice().size()>126)return false;
+    mail.stop();
+    // The same letter to the same office: only the refused person is asked, with the same number.
+    if(!press({2,3,4}) || mail.recipients.size()!=1)return false;
+    auto row=mail.send(0x80000009,99,0);
+    if(!row || row->recipient!=3 || row->high!=0x80000002 || row->low!=12)return false;
+    mail.accepted(&session,1,3,12);
+    if(!mail.complete())return false;
+    mail.reset(); // As at the end of every complete press: a deliberate second letter goes to everyone again.
+    if(!press({2,3}) || mail.recipients.size()!=2 || !mail.send(0x80000011,21,0))return false;
+    mail.accepted(&session,1,2,21);
+    if(!mail.send(0x80000012,22,0))return false;
+    mail.rejected(&session,0x0f10);mail.stop();
+    // Everyone chosen already has it: nothing is sent and the press is complete.
+    if(!press({2}) || !mail.recipients.empty() || !mail.complete())return false;
+    mail.stop();
+    // Another session or writer shares nothing.
+    if(!mail.add(&editor,&other,1,2,title,body) || mail.recipients.size()!=1 || mail.attempts.size())return false;
+    mail.reset();
+    // A person who does not fit keeps the draft open, and the next press reaches those left over.
+    for(unsigned id=2;id<102;++id)if(!mail.add(&editor,&session,1,id,title,body))return false;
+    if(mail.add(&editor,&session,1,102,title,body) || !mail.incomplete)return false;
+    mail.collecting=false;
+    for(unsigned id=2;id<102;++id) {
+        if(!mail.send(0x80000000|id,id,0))return false;
+        mail.accepted(&session,1,id,id);
+    }
+    if(!mail.finished() || mail.complete() || mail.delivered()!=100)return false;
+    mail.stop();
+    for(unsigned id=2;id<103;++id)if(!mail.add(&editor,&session,1,id,title,body))return false;
+    if(mail.recipients.size()!=1 || mail.recipients[0]!=102)return false;
+    mail.reset();
+    if(!mail.add(&editor,&session,1,2,title,body) || mail.add(&other,&session,1,3,title,body))return false;
+    mail.collecting=false;
+    if(!mail.send(0x80000001,1,0))return false;
+    mail.accepted(&session,1,2,1);
+    return mail.finished() && !mail.complete(); // A failed addition alone keeps the draft.
+}
+/** An answer that never comes, or comes after the wait, neither blocks the editor nor causes a second copy. */
+static bool mailAnswerWaitTest() {
+    using Mail=logh::MailDelivery;
+    Mail mail;int editor=0,session=0;
+    const std::wstring title=L"제목",body=L"본문";
+    auto press=[&](std::initializer_list<unsigned> people) {
+        for(unsigned id:people)if(!mail.add(&editor,&session,1,id,title,body))return false;
+        mail.collecting=false;return true;
+    };
+    const unsigned start=0xfffffff0; // The tick count wraps during the wait.
+    if(!press({2,3}) || !mail.send(0x80000001,11,start) || mail.expire(start+Mail::answerWait-1) ||
+        !mail.expire(start+Mail::answerWait) || mail.expire(start+Mail::answerWait))return false;
+    if(!mail.finished() || mail.complete() || mail.notice().find(L"응답이 없어")!=0 || mail.notice().size()>126)return false;
+    mail.stop();
+    // Asked again before any answer: the same number, which the server stores once.
+    if(!press({2,3}))return false;
+    auto row=mail.send(0x80000002,12,0);
+    if(!row || row->high!=0x80000001 || row->low!=11)return false;
+    mail.expire(Mail::answerWait);mail.stop();
+    mail.accepted(&session,1,2,11); // Late success while no press runs.
+    if(!press({2,3}) || mail.recipients.size()!=1 || mail.recipients[0]!=3)return false;
+    if(!mail.send(0x80000003,13,0))return false;
+    mail.rejected(&session,0x0f10); // Could be an old answer; the real one still counts.
+    mail.accepted(&session,1,3,13);
+    return mail.complete();
 }
 static bool messengerDraftTest() {
-    logh::MessengerDraft draft;int editor=0,session=0,other=0;std::wstring line=L"그대로";
-    if(draft.rejected(&session,0x0f0f,line))return false;
-    draft.sent(&editor,&session,L"거절된 한글 한 줄");
-    if(draft.rejected(&session,0x0f10,line) || draft.rejected(&other,0x0f0f,line) || line!=L"그대로")return false;
-    return draft.rejected(&session,0x0f0f,line) && line==L"거절된 한글 한 줄" &&
-        !draft.rejected(&session,0x0f0f,line) && line==L"거절된 한글 한 줄";
+    logh::MessengerDraft draft;int session=0,other=0;std::wstring line=L"그대로";
+    draft.rejected(&session,0x0f0f);
+    if(draft.restore(&session,L"",line))return false;
+    draft.sent(&session,L"첫 줄");draft.sent(&session,L"둘째 줄");
+    draft.rejected(&session,0x0f10);draft.rejected(&other,0x0f0f);draft.accepted(&other,L"첫 줄");
+    if(draft.lines.size()!=2 || draft.restore(&session,L"",line))return false;
+    draft.accepted(&session,L"첫 줄");draft.rejected(&session,0x0f0f); // The second line was refused, not the first.
+    if(!draft.restore(&session,L"",line) || line!=L"둘째 줄" || draft.restore(&session,L"",line))return false;
+    // Two refusals in a row return together, also when the first is already back in the editor.
+    draft.sent(&session,L"가");draft.sent(&session,L"나");draft.sent(&session,L"다");
+    draft.rejected(&session,0x0f0f);draft.rejected(&session,0x0f0f);
+    if(!draft.restore(&session,L"",line) || line!=L"가 나")return false;
+    draft.rejected(&session,0x0f0f);
+    if(!draft.restore(&session,L"가 나",line) || line!=L"가 나 다")return false;
+    draft.sent(&session,L"라");draft.rejected(&session,0x0f0f);line=L"그대로";
+    if(draft.restore(&session,L"새로 쓰는 글",line) || line!=L"그대로" || !draft.refused.empty())return false;
+    // A line that was never answered does not shift the later ones.
+    draft.sent(&session,L"유실");draft.sent(&session,L"도착");draft.sent(&session,L"거절");
+    draft.accepted(&session,L"도착");draft.rejected(&session,0x0f0f);
+    if(!draft.restore(&session,L"",line) || line!=L"거절")return false;
+    draft.sent(&session,L"이전 접속");draft.rejected(&session,0x0f0f);
+    return !draft.restore(&other,L"",line) && draft.lines.empty() && draft.refused.empty();
 }
 /** The CD editor inserts a composed syllable whole or not at all, so at the limit the text still ends on a full syllable. */
 static bool koreanInputLimitTest() {
@@ -1864,7 +1939,7 @@ static int runGuard(int argc, wchar_t** argv) {
     if(!environmentShaderTest())return 96;
     if(!fortressMenuAuthorityTest())return 97;
     if(!commanderMenuTest())return 196;
-    if (!mailTextTest() || !mailDeliveryTest() || !mailRecipientsTest() || !messengerDraftTest() || !koreanInputLimitTest() || !mailRefreshTest() || !proposalApprovalTest() || !proposalDetailCaptionTest()) return 252;
+    if (!mailTextTest() || !mailDeliveryTest() || !mailRecipientsTest() || !mailAnswerWaitTest() || !messengerDraftTest() || !koreanInputLimitTest() || !mailRefreshTest() || !proposalApprovalTest() || !proposalDetailCaptionTest()) return 252;
     if (!assignmentMailTest()) return 197;
     if (!legacyKoreanGlyphTest()) return 253;
     if (!nameCardDisplayTest()) return 254;

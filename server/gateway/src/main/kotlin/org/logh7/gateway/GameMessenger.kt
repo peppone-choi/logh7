@@ -71,6 +71,8 @@ internal class GameMessenger(private val presence:GamePresence,private val gener
     fun handle(connection:String,body:ByteArray):List<ByteArray> {
         synchronize()
         val owner=checkNotNull(leases[connection])
+        // Another connection of this character or account has taken over: its status and calls are not this one's to change.
+        require(model.current(owner)) {"Messenger connection was replaced"}
         val opcode=java.nio.ByteBuffer.wrap(body).short.toInt() and 65535
         fun rejected(text:String)=listOf(MailMessages.rejected(opcode,text))
         when(opcode) {

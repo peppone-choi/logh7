@@ -95,6 +95,12 @@ class GameCommunicationTest {
                 val reply=service.handle("first",owner,7,body(Wire.change(Wire.Change(office,true,id),opcode)),2)
                 assertEquals(listOf(opcode),reply.map(::opcode));assertEquals(stored,store.state)
             }
+            val answers=state
+            state=ProposalState((1..301).map {mail.copy(id=it,expiresAt=90000L-it)})
+            val waiting=service.handle("first",owner,7,body(Wire.begin(Wire.Query(office,true,true))),200)
+                .filter {opcode(it)==0x0f13}.map {ByteBuffer.wrap(it).getInt(6)}
+            assertEquals((2..301).toList(),waiting,"the one that can wait longest is left out")
+            state=answers
             val rows=service.handle("first",owner,7,body(Wire.begin(Wire.Query(office,true,true))),200)
                 .filter {opcode(it) in listOf(0x0f13,0x0f14)}
             assertEquals(300,rows.size)
@@ -234,7 +240,16 @@ class GameCommunicationTest {
                 assertEquals(listOf(0x0500),packets.map(::opcode),"an ordinary change of circumstances keeps the connection")
                 assertEquals(0x0f0b,ByteBuffer.wrap(packets.single()).getShort(6).toInt() and 65535)
             }
-            refused(service.handle("second",b,7,body(Wire.exchange(request.copy(phase=3,result=1))),0))
+            fun accepted()=refused(service.handle("second",b,7,body(Wire.exchange(request.copy(phase=3,result=1))),0))
+            fun told() {
+                val end=Wire.exchange(body(messages.single().single()))
+                assertEquals(listOf(a.character,b.character,4,3),listOf(end.first.id,end.second.id,end.phase,end.result),"the requester sees the end too")
+            }
+            messages.clear();accepted();told()
+            messages.clear();accepted();assertTrue(messages.isEmpty(),"an offer that is gone tells nobody twice")
+            service.handle("first",a,7,body(Wire.exchange(request)),0)
+            hub.update(second.copy(player=second.player.copy(spotId=10490002)))
+            messages.clear();accepted();told();hub.update(second)
             hub.update(second.copy(player=second.player.copy(spotId=10490002)))
             refused(service.handle("first",a,7,body(Wire.exchange(request)),0))
             hub.remove("second");refused(service.handle("first",a,7,body(Wire.exchange(request)),0))

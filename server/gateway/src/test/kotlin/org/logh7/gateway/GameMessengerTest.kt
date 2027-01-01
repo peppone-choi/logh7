@@ -192,6 +192,12 @@ class GameMessengerTest {
             enable(service,a,b)
             f.add(b,"b-new")
             service.handle("b-new",b,7,body(Wire.status(Wire.Status(peer(b),0))),0)
+            call(service,a,b);f.clear()
+            for(packet in listOf(Wire.status(Wire.Status(peer(b),2)),Wire.link(Wire.Link(false,peer(a),peer(b),3,2)),
+                Wire.link(Wire.Link(true,peer(b),peer(a),0,0))))
+                assertFails("the replaced connection") {service.handle(b.account,b,7,body(packet),0)}
+            assertTrue(f.received.values.all {it.isEmpty()},"its call and status stay as they were")
+            service.handle(a.account,a,7,body(Wire.link(Wire.Link(true,peer(a),peer(b),0,0))),0)
             f.presence.remove(b.account);service.disconnected(b.account)
             f.clear();call(service,a,b)
             assertEquals(2,Wire.link(body(f.received.getValue(b.character).last())).phase,"still switched on and callable")

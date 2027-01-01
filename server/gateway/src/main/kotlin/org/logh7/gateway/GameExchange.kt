@@ -3459,13 +3459,23 @@ class GameExchange(
         ChatMessages.invalidCommand(opcode, "지원하지 않는 문자가 있어 보내지 않았습니다. 문자를 확인해 주세요.")
     fun close() {
         if (state == State.CLOSED) return
-        if(ticket?.purpose==SessionTickets.Purpose.GAME)characters.cancelCreation(checkNotNull(ticket).account,connection)
+        state = State.CLOSED
         countrySelection=null;countrySelectionMode=0
-        handshake.close(); state = State.CLOSED
-        // Whatever the other services do, the account must become free to join again.
-        try { presence?.remove(connection);communication?.disconnected(connection) }
-        finally { if (joinRequested) admission?.disconnect(checkNotNull(ticket).account, connection) }
+        // Each service forgets this connection whatever the others do; above all the account must become free to join again.
+        runAll(
+            { if(ticket?.purpose==SessionTickets.Purpose.GAME)characters.cancelCreation(checkNotNull(ticket).account,connection) },
+            { handshake.close() },
+            { presence?.remove(connection) },
+            { communication?.disconnected(connection) },
+            { if (joinRequested) admission?.disconnect(checkNotNull(ticket).account, connection) })
     }
+}
+
+/** Runs every step; the first failure is thrown afterwards with the later ones attached. */
+internal fun runAll(vararg steps: () -> Unit) {
+    var failure: Throwable? = null
+    for (step in steps) try { step() } catch (next: Throwable) { failure?.addSuppressed(next) ?: run { failure = next } }
+    failure?.let { throw it }
 }
 
 fun loadTestAccounts(path: Path?): Map<String, String> {

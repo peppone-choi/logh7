@@ -77,6 +77,14 @@ class GameExchangeTest {
         assertEquals(1, counters.sessionTicketRejected.get(), "a reused single-use token is counted")
         assertFails { session.accept(0x30, encrypted(auth, 2)) }
     }
+    @Test fun everyClosingStepRunsWhateverTheOthersThrow() {
+        val ran = mutableListOf<Int>()
+        val failure = assertFailsWith<IllegalStateException> {
+            runAll({ ran += 1; error("presence") }, { ran += 2; error("communication") }, { ran += 3 })
+        }
+        assertEquals(listOf(1, 2, 3), ran); assertEquals("presence", failure.message)
+        assertEquals(listOf("communication"), failure.suppressed.map { it.message })
+    }
     @Test fun maintenanceRefusesEvenACorrectLoginAndReopensAfterwards() {
         val gate = MaintenanceGate(); val counters = GatewayCounters()
         assertTrue(gate.setClosed(true)); assertFalse(gate.setClosed(true), "already closed")
