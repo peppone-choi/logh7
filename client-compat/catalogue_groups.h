@@ -11,29 +11,10 @@ static int __cdecl officeCardName(int department,void* person) {
     return logh::officeCardNameKind(native,department,
         reinterpret_cast<const BYTE*(__thiscall*)(void*,unsigned)>(0x4c9340)(reinterpret_cast<void*>(0x7cd048),id));
 }
-static void __declspec(naked) officeCardListName() {
-    // The list keeps the person at [esp+14] before the argument push: +4 for the argument, +4 for this return.
-    __asm {
-        mov eax, dword ptr [esp+1ch]
-        push eax
-        push dword ptr [esp+8]
-        call officeCardName
-        add esp, 8
-        ret 4
-    }
-}
-static void __declspec(naked) officeCardDetailName() {
-    __asm {
-        push ebx
-        push dword ptr [esp+8]
-        call officeCardName
-        add esp, 8
-        ret 4
-    }
-}
 struct OfficeCardNameCall { unsigned call; void (*thunk)(); };
-static const OfficeCardNameCall officeCardNameCalls[]={{0x4f69fa,officeCardListName},{0x4f5d8e,officeCardDetailName}};
+static const OfficeCardNameCall officeCardNameCalls[]={{0x4f69fa,logh::officeCardListName},{0x4f5d8e,logh::officeCardDetailName}};
 static bool installCatalogueGroups() {
+    logh::officeCardNameTarget=officeCardName;
     for (const auto& row : logh::catalogueGroupPushes) {
         const BYTE expected[2]={0x6a,row.native},replacement[2]={0x6a,row.held};
         if (!patchBytes(reinterpret_cast<void*>(row.push),expected,replacement,2)) return false;

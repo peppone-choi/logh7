@@ -29,4 +29,28 @@ inline int officeCardNameKind(int native,int department,const BYTE* unit) {
     if (native!=1) return native;
     return unit && unit[4]==department-11 ? 1 : 2;
 }
+
+// Stack adapters for those two calls (thiscall with one argument, so they return with ret 4). They pass the native
+// department and the caller's person to the cdecl target. guard_test.cpp calls them with a fake caller stack.
+static int (__cdecl* officeCardNameTarget)(int department,void* person)=nullptr;
+static void __declspec(naked) officeCardListName() {
+    // The list keeps the person at [esp+14] before the argument push: +4 for the argument, +4 for this return.
+    __asm {
+        mov eax, dword ptr [esp+1ch]
+        push eax
+        push dword ptr [esp+8]
+        call dword ptr [officeCardNameTarget]
+        add esp, 8
+        ret 4
+    }
+}
+static void __declspec(naked) officeCardDetailName() {
+    __asm {
+        push ebx
+        push dword ptr [esp+8]
+        call dword ptr [officeCardNameTarget]
+        add esp, 8
+        ret 4
+    }
+}
 }

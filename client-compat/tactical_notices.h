@@ -2,6 +2,7 @@
 #pragma once
 #include "tactical_notice_data.h"
 #include "korean_text.h"
+#include "display_text.h"
 #include <intrin.h>
 static const unsigned tacticalNoticeCalls[] = {0x50e0cc, 0x50e0fb, 0x50eaf1, 0x50eb08, 0x50f6b3, 0x50f426,
     0x50ffa5, 0x50ffe3, 0x510363, 0x5104b2,
@@ -84,7 +85,17 @@ static void tacticalNoticeCall(unsigned address, BYTE (&bytes)[5], const void* f
     const LONG offset = static_cast<LONG>(reinterpret_cast<const BYTE*>(function) - reinterpret_cast<const BYTE*>(address) - 5);
     memcpy(bytes + 1, &offset, sizeof(offset));
 }
+// 004bec8d: cdecl 00646616(CString*, "%s%s%s", 118/4, base name, 118/5 or 6). The name pushed at 004bec73 is unit +6bc,
+// which 004c3c33..59 fills with UTF-16, so the native ANSI format read its bytes as letters.
+static int __cdecl formatOccupationNotice(void* string, const char* format, const char* head, const wchar_t* name, const char* tail) {
+    std::string narrow;
+    return reinterpret_cast<int(__cdecl*)(void*, const char*, ...)>(0x646616)
+        (string, format, head, logh::formatNameArgument(name, narrow), tail);
+}
 static bool verifyTacticalNotices() {
+    BYTE expectedFormat[5];
+    tacticalNoticeCall(0x4bec8d, expectedFormat, reinterpret_cast<const void*>(0x646616));
+    if (memcmp(reinterpret_cast<const void*>(0x4bec8d), expectedFormat, sizeof(expectedFormat))) return false;
     BYTE expectedDialog[5];
     tacticalNoticeCall(0x50ff8a, expectedDialog, reinterpret_cast<const void*>(0x54ed00));
     if (memcmp(reinterpret_cast<const void*>(0x50ff8a), expectedDialog, sizeof(expectedDialog))) return false;
@@ -100,6 +111,10 @@ static bool installTacticalNotices() {
     tacticalNoticeCall(0x50ff8a, expectedDialog, reinterpret_cast<const void*>(0x54ed00));
     tacticalNoticeCall(0x50ff8a, dialogCall, reinterpret_cast<const void*>(&tacticalRetreatConfirmation));
     if (!patchBytes(reinterpret_cast<void*>(0x50ff8a), expectedDialog, dialogCall, sizeof(expectedDialog))) return false;
+    BYTE expectedFormat[5], formatCall[5];
+    tacticalNoticeCall(0x4bec8d, expectedFormat, reinterpret_cast<const void*>(0x646616));
+    tacticalNoticeCall(0x4bec8d, formatCall, reinterpret_cast<const void*>(&formatOccupationNotice));
+    if (!patchBytes(reinterpret_cast<void*>(0x4bec8d), expectedFormat, formatCall, sizeof(expectedFormat))) return false;
     for (unsigned address : tacticalNoticeCalls) {
         BYTE expected[5], replacement[5];
         tacticalNoticeCall(address, expected, reinterpret_cast<const void*>(0x522010));

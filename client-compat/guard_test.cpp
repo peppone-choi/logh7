@@ -1020,9 +1020,17 @@ static bool tacticalNoticesTest() {
     const std::string mixed = std::string("[5]\x90\xed\x8a\xcd ") + rows[0].marker + rows[4].marker + "!";
     if (!logh::tacticalNoticeFragment(mixed.c_str(), decoded) ||
         decoded != std::wstring(L"[5]戦艦 ") + rows[0].text + rows[4].text + L"!") return false;
-    const std::string occupied = std::string(logh::tacticalNoticeFallback(118, 4, "cargo")) + "\x83\x49" +
-        logh::tacticalNoticeFallback(118, 5, "cargo");
-    if (!logh::tacticalNoticeFragment(occupied.c_str(), decoded) || decoded != L"거점 점령: オ - 아군이 점령했습니다.\n") return false;
+    // 0442: the base name is UTF-16. Hangul, ASCII, Hangul whose raw UTF-16 bytes are not CP932, and a letter outside both.
+    for (const wchar_t* name : {L"하이네센", L"Heinessen", L"게른스하임", L"볼페르스도르프", L"Hé", L""}) {
+        std::string narrow;
+        logh::formatNameArgument(name, narrow);
+        const std::string occupied = std::string(logh::tacticalNoticeFallback(118, 4, "cargo")) + narrow +
+            logh::tacticalNoticeFallback(118, 5, "cargo");
+        if (!logh::tacticalNoticeFragment(occupied.c_str(), decoded) ||
+            decoded != std::wstring(L"거점 점령: ") + name + L" - 아군이 점령했습니다.\n") return false;
+    }
+    std::string unheld;
+    if (strcmp(logh::formatNameArgument(L"Aéééééééééééééé", unheld), "A??????????????") || *logh::formatNameArgument(nullptr, unheld)) return false;
     const std::string invalid = std::string("\x81") + rows[0].marker;
     decoded = L"unchanged";
     return !logh::tacticalNoticeFragment(invalid.c_str(), decoded) && decoded == L"unchanged";
@@ -1323,6 +1331,43 @@ static bool runtimeNameTest() {
     std::string narrow;
     if (!logh::narrowRuntimeName(L"ééééééééééééé",narrow) || narrow.size()!=58 || logh::narrowRuntimeName(L"éééééééééééééé",narrow)) return false;
     return !logh::narrowRuntimeName(L"Yang",narrow) && !logh::narrowRuntimeName(L"",narrow) && !logh::narrowRuntimeName(nullptr,narrow);
+}
+static int officeCardSeenDepartment;
+static void* officeCardSeenPerson;
+static int __cdecl officeCardRecorder(int department,void* person) {
+    officeCardSeenDepartment=department;officeCardSeenPerson=person;
+    return 0x1234;
+}
+// 004f69fa keeps the person at [esp+14] before the push; 004f5d8e keeps it in ebx. Both must give back the whole stack.
+static bool officeCardThunksTest() {
+    logh::officeCardNameTarget=officeCardRecorder;
+    int listPerson=0,detailPerson=0,answer=0,before=0,after=0;
+    void* person=&listPerson;
+    __asm {
+        mov before, esp
+        mov eax, person
+        sub esp, 20h
+        mov dword ptr [esp+14h], eax
+        push 12
+        call logh::officeCardListName
+        mov answer, eax
+        add esp, 20h
+        mov after, esp
+        mov esp, before
+    }
+    if (answer!=0x1234 || before!=after || officeCardSeenDepartment!=12 || officeCardSeenPerson!=&listPerson) return false;
+    person=&detailPerson;answer=0;
+    __asm {
+        mov before, esp
+        mov ebx, person
+        push 14
+        call logh::officeCardDetailName
+        mov answer, eax
+        mov after, esp
+        mov esp, before
+    }
+    logh::officeCardNameTarget=nullptr;
+    return answer==0x1234 && before==after && officeCardSeenDepartment==14 && officeCardSeenPerson==&detailPerson;
 }
 static bool catalogueGroupsTest() {
     for (const auto& row : logh::catalogueGroupPushes) {
@@ -1842,7 +1887,7 @@ static int runGuard(int argc, wchar_t** argv) {
         !logh::groundPanelFriendly(0,true,true) || logh::groundPanelFriendly(0,true,false)) return 270;
     if(!runtimeKoreanGlyphTest())return 95;
     if(!runtimeNameTest())return 177;
-    if(!catalogueGroupsTest())return 178;
+    if(!catalogueGroupsTest() || !officeCardThunksTest())return 178;
     if(!environmentShaderTest())return 96;
     if(!fortressMenuAuthorityTest())return 97;
     if(!commanderMenuTest())return 196;
@@ -2233,7 +2278,8 @@ static int runGuard(int argc, wchar_t** argv) {
     if (logh::portraitLineBreak(L"가나다라마바사아")!=L"가나다라마바사아" ||
         logh::portraitLineBreak(L"가나다라마바사아／大将")!=L"가나다라마바사아\n／大将" ||
         logh::portraitLineBreak(L"123456789012345가")!=L"123456789012345\n가" ||
-        logh::portraitLineBreak(L"日本 ABC 한글／少佐")!=L"日本 ABC 한글／\n少佐") return 211;
+        logh::portraitLineBreak(L"日本 ABC 한글／少佐")!=L"日本 ABC 한글／\n少佐" ||
+        logh::portraitLineBreak(L"뷁쀍é이뷁쀍é이뷁／少佐")!=L"뷁쀍é이뷁쀍é이\n뷁／少佐") return 211;
     std::wstring inputResult=L"unchanged";
     if (!logh::inputFragment("ABC 123",inputResult) || inputResult!=L"ABC 123") return 201;
     if (logh::inputFragment("\x81",inputResult,949) || inputResult!=L"ABC 123") return 202;

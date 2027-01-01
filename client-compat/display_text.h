@@ -45,6 +45,14 @@ static constexpr unsigned runtimeNameUnits=14;
 inline bool narrowRuntimeName(const wchar_t* text,std::string& out) {
     return hasWideText(text) && (encodeKoreanResource(text,out) || storeDisplayName(text,out,runtimeNameUnits));
 }
+// A UTF-16 name for a native "%s" ANSI format, which reads char*. ASCII is copied; any other letter that neither form
+// holds becomes '?', so the rest of the notice still decodes.
+inline const char* formatNameArgument(const wchar_t* name,std::string& out) {
+    if (name && narrowRuntimeName(name,out)) return out.c_str();
+    out.clear();
+    for (;name && *name;++name) out+=*name<128 ? static_cast<char>(*name) : '?';
+    return out.c_str();
+}
 inline int displayHex(wchar_t ch) {
     if (ch>=L'0' && ch<=L'9') return ch-L'0';
     if (ch>=L'A' && ch<=L'F') return ch-L'A'+10;
