@@ -233,6 +233,7 @@ class TransportActionsTest {
         val delivered=run(load(1).copy(value=2),captured);assertNull(delivered.rejection);assertEquals(840,delivered.player?.mcp)
         val after=assertNotNull(delivered.stocks);assertTrue(after.strategic.transports.isEmpty())
         assertEquals(5030,after.bases.getValue(1049).supplies);assertEquals(70,after.bases.getValue(1050).supplies)
+        assertEquals(StrategyActionRejection.TARGET,run(load(1).copy(value=2),after).rejection)
     }
     @Test fun onlyTheCarryingOutfitCanUnloadAndNoOtherOutfitInheritsSunkCargo() {
         val planned=assertNotNull(act(plan(),stocks()).stocks)
