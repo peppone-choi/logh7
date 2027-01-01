@@ -5,6 +5,8 @@ import java.nio.ByteBuffer
 /** CD codec 0x00405a50; strings contain a terminating UTF-16BE NUL. */
 object CharacterMessages {
     const val AGE_SECONDS_PER_YEAR = 31_536_000 // 0051f310 divides charged-character age by 0x1e13380
+    /** In the world 004c9380 adds the game clock to the age and divides by twelve 30-day months. */
+    const val GAME_AGE_SECONDS_PER_YEAR = 31_104_000
     data class Generate(
         val category: Int, val id: Long, val power: Int, val origin: Int, val gender: Int,
         val surname: String, val givenName: String, val age: Int, val birthMonth: Int,
@@ -15,7 +17,7 @@ object CharacterMessages {
         val ai:List<Int> = List(6){0},
         /** Per-ability experience 0..99, shown beside each ability in the native information sheet. */
         val experience:List<Int> = List(8){0},
-        /** Account fame, shown only to its own player in the native information sheet. */
+        /** Account fame. [BootstrapMessages.character] writes it only into the player's own record. */
         val fame:Int=0,
     )
     fun generate(bytes: ByteArray): Generate {

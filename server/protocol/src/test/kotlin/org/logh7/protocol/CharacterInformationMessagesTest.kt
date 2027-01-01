@@ -26,7 +26,7 @@ class CharacterInformationMessagesTest {
         assertEquals(0,b.int); assertEquals(0x355,b.short.toInt()); assertEquals(10001,b.int)
         assertEquals(character.surname,b.string()); assertEquals(3,b.u8())
         assertEquals(0,b.u8()); assertEquals(0,b.u8()); assertEquals(0,b.u8())
-        assertEquals(30 * CharacterMessages.AGE_SECONDS_PER_YEAR,b.int)
+        assertEquals(30 * CharacterMessages.GAME_AGE_SECONDS_PER_YEAR,b.int)
         assertEquals(2,b.u8()); assertEquals(3,b.u8()); assertEquals(1010001,b.int); assertEquals("기함",b.string())
         assertEquals(2487,b.int); assertEquals(1049,b.int); assertEquals(10490003,b.int); assertEquals(0,b.int)
         assertEquals(0,b.int); assertEquals(character.abilities,List(8) { b.u8() })

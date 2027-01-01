@@ -38,7 +38,7 @@ class DisguisePresenceTest {
     private fun assertNothingReal(packet:ByteArray,label:String="%04x".format(opcode(packet))) {
         for(secret in listOf("Realname","Trueself","Secretship"))assertFalse(packet.holds(text(secret)),"$label names $secret")
         for(secret in listOf(real.face,real.merit.toInt(),real.evaluation.toInt(),real.money.toInt(),777,666,1177,
-            real.age*CharacterMessages.AGE_SECONDS_PER_YEAR))assertFalse(packet.holds(int(secret)),"$label carries $secret")
+            real.age*CharacterMessages.GAME_AGE_SECONDS_PER_YEAR))assertFalse(packet.holds(int(secret)),"$label carries $secret")
         assertFalse(packet.holds(real.abilities.map(Int::toByte).toByteArray()),"$label carries the abilities")
         for(i in 0..7)assertFalse(packet.holds(byteArrayOf(0,real.abilities[i].toByte(),0,real.experience[i].toByte())),"$label carries ability $i")
     }
@@ -123,7 +123,7 @@ class DisguisePresenceTest {
         val seen=mutableListOf<ByteArray>();val own=mutableListOf<ByteArray>()
         hub.update(viewer(10002,host,seen));hub.update(spy(own));seen.clear();own.clear()
         val watcher=MailIdentity("watcher",10002,host,"Viewer10002",face=1,ageSeconds=1)
-        val agent=MailIdentity("agent",1001,home,"Realname Tru",4,5,face=real.face,ageSeconds=real.age*CharacterMessages.AGE_SECONDS_PER_YEAR)
+        val agent=MailIdentity("agent",1001,home,"Realname Tru",4,5,face=real.face,ageSeconds=real.age*CharacterMessages.GAME_AGE_SECONDS_PER_YEAR)
         val store=object:CommunicationStore {
             var state:CommunicationState?=null
             override fun load()=state

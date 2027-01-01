@@ -20,7 +20,7 @@ object SessionEndingMessages {
     fun ended(character:CharacterMessages.Generate,evaluation:Evaluation,session:Session,
         pcp:Int,mcp:Int,spot:Int=0,spotOwner:Int=0,returnBase:Int=0,
         offices:List<BootstrapMessages.OfficeCard> = emptyList()):ByteArray {
-        val prefix=BootstrapMessages.character(character,pcp,mcp,spot,spotOwner,returnBase,offices)
+        val prefix=BootstrapMessages.character(character,pcp,mcp,spot,spotOwner,returnBase,offices,own=true)
         val body=prefix.copyOfRange(6,prefix.size)+evaluation(evaluation)+information(session)
         return LoginMessages.sessionMessage(0x035a,body)
     }

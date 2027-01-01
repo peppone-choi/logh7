@@ -71,7 +71,7 @@ object AppointmentDirectoryMessages {
         writeShort(person.rank);writeShort(value.prospectiveOffices?.let {0x4c00 or it} ?: 0)
         writeByte(value.cards.size);value.cards.forEach(::writeShort)
         writeByte(0);writeByte(0) // Detailed unit/base locations are omitted from this personnel directory.
-        val age=person.age.toLong()*CharacterMessages.AGE_SECONDS_PER_YEAR
+        val age=person.age.toLong()*CharacterMessages.GAME_AGE_SECONDS_PER_YEAR
         require(age in 0..0xffffffffL)
         writeInt(person.face);writeInt(age.toInt())
     }

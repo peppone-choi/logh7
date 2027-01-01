@@ -39,7 +39,7 @@ object CharacterInformationMessages {
             }
             out.writeInt(id); string(c?.surname.orEmpty())
             out.writeByte(c?.power ?: 0); out.writeByte(0); out.writeByte(0); out.writeByte(c?.gender ?: 0)
-            out.writeInt(c?.let { Math.multiplyExact(it.age, CharacterMessages.AGE_SECONDS_PER_YEAR) } ?: 0)
+            out.writeInt(c?.let { Math.multiplyExact(it.age, CharacterMessages.GAME_AGE_SECONDS_PER_YEAR) } ?: 0)
             out.writeByte(c?.birthMonth ?: 0); out.writeByte(c?.birthDay ?: 0)
             out.writeInt(if (c == null) 0 else Math.addExact(id, 1_000_000)); string(c?.shipName.orEmpty())
             out.writeInt(profile?.grid ?: 0); out.writeInt(profile?.base ?: 0)

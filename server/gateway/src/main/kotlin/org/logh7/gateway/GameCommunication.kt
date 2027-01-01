@@ -73,7 +73,7 @@ class GameCommunication(private val presence:GamePresence,private val generation
     /** Before a card is accepted, the other side reads only the identity its room shows. */
     private fun offered(member:GamePresence.Member,identity:MailIdentity)=presence.forgedIdentity(member)?.character?.let {c->
         identity.copy(name=(c.surname+" "+c.givenName).trim().take(12),origin=c.origin,rank=c.rank,title="",face=c.face,
-            ageSeconds=Math.multiplyExact(c.age,CharacterMessages.AGE_SECONDS_PER_YEAR)).communicationPeer()} ?: peer(identity)
+            ageSeconds=Math.multiplyExact(c.age,CharacterMessages.GAME_AGE_SECONDS_PER_YEAR)).communicationPeer()} ?: peer(identity)
     private fun books(engine:Communication,owner:MailIdentity)=Wire.addresses(engine.addressBook(owner).map(::peer))
     private fun inbox(engine:Communication,owner:MailIdentity,received:Boolean,all:Boolean=false,post:Int=0):List<ByteArray> {
         val query=Wire.Query(peer(owner,post),all,received)
@@ -345,7 +345,7 @@ internal fun communicationIdentity(characters:CharacterCreation,id:Int,snapshot:
     val account=entry.key;val profile=entry.value;val character=characters.characterById(id) ?: return null
     val name=(character.surname+" "+character.givenName).trim().take(12)
     return MailIdentity(account,id,profile.country,name,character.origin,character.rank,
-        face=character.face,ageSeconds=Math.multiplyExact(character.age,CharacterMessages.AGE_SECONDS_PER_YEAR))
+        face=character.face,ageSeconds=Math.multiplyExact(character.age,CharacterMessages.GAME_AGE_SECONDS_PER_YEAR))
 }
 
 internal fun MailIdentity.communicationPeer()=Wire.Peer(character,name,origin,rank,title,listOf(face,ageSeconds,0))
